@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.5, viewport-fit=cover">
+  <title>MegaCorp Monopoly — Stocks, Brands &amp; Chaos</title>
+  <link rel="stylesheet" href="styles/main.css">
+  <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="window.__peerLoadErr=true"></script>
+</head>
+<body data-theme="light">
+
+  <!-- LOBBY SCREEN -->
+  <section id="lobbyScreen" class="lobby-screen">
+    <div class="lobby-card">
+      <header class="lobby-header">
+        <div class="brand-badge">🏢 MEGACORP MONOPOLY</div>
+        <div class="header-tools">
+          <button type="button" class="btn btn-ghost btn-sm" id="lobbyHelpBtn">❓ How to Play</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="lobbyThemeBtn">🌙 Dark Table</button>
+        </div>
+      </header>
+      <p class="lobby-tagline">48 spaces · 34 iconic brands · Live Sector Stock Exchange · 6 chaotic minigames · PC &amp; iPad ready</p>
+
+      <div class="mode-tabs" id="lobbyModeTabs">
+        <button type="button" class="mode-tab active" data-mode="LOCAL">🎮 Local Pass &amp; Play</button>
+        <button type="button" class="mode-tab" data-mode="CREATE_ONLINE">🌐 Create Online Room</button>
+        <button type="button" class="mode-tab" data-mode="JOIN_ONLINE">🔗 Join Online Room</button>
+      </div>
+
+      <div id="resumeBanner" class="resume-banner hidden">
+        <span>💾 You have a saved local match in progress!</span>
+        <button type="button" class="btn btn-primary btn-sm" id="resumeGameBtn">Resume Saved Game</button>
+      </div>
+
+      <!-- LOCAL & HOST CONFIG -->
+      <div id="hostConfigPane">
+        <div id="onlineHostBox" class="online-box hidden">
+          <div class="online-info">
+            <div class="room-code-row">
+              <span>Room Code:</span>
+              <strong id="hostRoomCode" class="room-code">------</strong>
+              <button type="button" class="btn btn-primary btn-xs" id="copyInviteBtn">📋 Copy Invite URL</button>
+            </div>
+            <p id="hostNetStatus" class="net-status">Ready to create room...</p>
+            <div class="invite-url-wrap">
+              <input type="text" id="inviteUrlInput" readonly aria-label="Invite URL">
+            </div>
+            <p class="net-tip">Share the link or scan the QR code on iPad/PC. Works directly on GitHub Pages!</p>
+          </div>
+          <div class="qr-box">
+            <canvas id="hostQrCanvas" width="180" height="180"></canvas>
+          </div>
+        </div>
+
+        <div class="lobby-grid">
+          <div class="lobby-panel">
+            <h3>Game Mode &amp; Rules</h3>
+            <div class="preset-list" id="presetList"></div>
+            <div class="rule-toggles">
+              <label class="toggle-row">
+                <input type="checkbox" id="toggleQuickBuild" checked>
+                <span><b>Quick-Build Anywhere</b> (upgrade companies without full sector monopoly)</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="toggleAuctions" checked>
+                <span><b>Live Auctions</b> (when a player passes on buying a company)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="lobby-panel">
+            <div class="panel-head">
+              <h3>Players &amp; AI Bots (2–6)</h3>
+              <button type="button" class="btn btn-primary btn-xs" id="addPlayerBtn">+ Add Slot</button>
+            </div>
+            <div id="rosterList" class="roster-list"></div>
+          </div>
+        </div>
+
+        <div class="lobby-start-row">
+          <button type="button" class="btn btn-success btn-lg" id="startGameBtn">🚀 Start Match</button>
+        </div>
+      </div>
+
+      <!-- JOIN ONLINE PANE -->
+      <div id="joinOnlinePane" class="join-pane hidden">
+        <div class="join-form">
+          <label>Room Code
+            <input type="text" id="joinCodeInput" maxlength="8" placeholder="e.g. K7M4P9" autocomplete="off">
+          </label>
+          <label>Your Display Name
+            <input type="text" id="joinNameInput" maxlength="16" value="Player" placeholder="Your name">
+          </label>
+          <div class="join-actions">
+            <button type="button" class="btn btn-primary btn-lg" id="joinRoomBtn">🔗 Join Room</button>
+          </div>
+          <p id="joinNetStatus" class="net-status">Enter the 6-character room code or open an invite link.</p>
+        </div>
+        <div id="guestWaitingBox" class="guest-waiting hidden">
+          <h4>Connected Players in Room:</h4>
+          <div id="guestRosterPreview" class="roster-preview"></div>
+          <p class="net-tip">Waiting for the Host to start the match...</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- GAME SCREEN -->
+  <main id="gameScreen" class="game-screen hidden">
+    <header class="topbar">
+      <div class="tb-left">
+        <strong class="tb-title">🏢 MEGACORP</strong>
+        <span id="roundPill" class="tb-pill">Round 1</span>
+        <span id="roomPill" class="tb-pill hidden"></span>
+      </div>
+      <div class="tb-right">
+        <button type="button" class="btn btn-ghost btn-xs" id="zoomBoardBtn" title="Toggle Board Zoom (iPad)">🔍 1×</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="soundToggleBtn" title="Toggle Sound">🔊</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="gameThemeBtn" title="Toggle Table Theme">🌙</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="gameHelpBtn">❓</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="menuBackBtn">Lobby</button>
+      </div>
+    </header>
+
+    <div class="game-layout">
+      <div class="board-viewport" id="boardViewport">
+        <div class="board-wrapper" id="boardWrapper">
+          <div id="gameBoard" class="game-board"></div>
+        </div>
+      </div>
+
+      <aside class="hud-panel">
+        <div class="hud-tabs">
+          <button type="button" class="hud-tab active" data-hud-tab="PLAYERS">👥 Players</button>
+          <button type="button" class="hud-tab" data-hud-tab="STOCKS">📈 Stocks</button>
+          <button type="button" class="hud-tab" data-hud-tab="PORTFOLIO">💼 Portfolio</button>
+        </div>
+        <div id="hudBody" class="hud-body"></div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- MODALS & OVERLAYS -->
+  <div id="minigameOverlay" class="modal-overlay hidden"></div>
+  <div id="hudModalOverlay" class="modal-overlay hidden"></div>
+  <div id="toastStack" class="toast-stack"></div>
+  <canvas id="confettiCanvas" class="confetti-canvas hidden"></canvas>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

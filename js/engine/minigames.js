@@ -1,0 +1,113 @@
+/**
+ * Minigame definitions and deterministic/authoritative resolution helpers.
+ */
+
+export const SLOT_SYMBOLS = ['🍒', '🍋', '🔔', '💎', '🚀', '7️⃣'];
+
+export const MEMECOIN_SLICES = [
+  { id: 'TO_THE_MOON', label: '🚀 To The Moon', color: '#16a34a', desc: 'Collect +$2,200!' },
+  { id: 'AIRDROP', label: '🪂 Airdrop', color: '#2563eb', desc: 'Receive 2 random stock shares!' },
+  { id: 'WHALE_PUMP', label: '🐋 Whale Pump', color: '#0d9488', desc: 'Top sector surges +25%!' },
+  { id: 'RUG_PULLED', label: '📉 Rug Pulled!', color: '#dc2626', desc: 'Ouch! Lose $900.' },
+  { id: 'VIRAL_TWEET', label: '🐦 Viral Tweet', color: '#f97316', desc: 'Pick any sector to surge +22%!' },
+  { id: 'DIAMOND_HANDS', label: '💎 Diamond Hands', color: '#9333ea', desc: 'Gain a Power-Up Card!' },
+  { id: 'GAS_FEES', label: '⛽ Gas Fees', color: '#64748b', desc: 'Pay $350 network fee.' },
+  { id: 'CASINO_TP', label: '🎰 Casino Limo', color: '#eab308', desc: 'Teleport straight to Casino!' },
+];
+
+export const ROULETTE_REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+
+export function rollSlotReels() {
+  // Weighted slightly toward exciting near-misses and wins
+  const weights = [0.24, 0.22, 0.20, 0.15, 0.11, 0.08];
+  const pick = () => {
+    let r = Math.random();
+    for (let i = 0; i < weights.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return SLOT_SYMBOLS[i];
+    }
+    return SLOT_SYMBOLS[0];
+  };
+  return [pick(), pick(), pick()];
+}
+
+export function evaluateSlots(reels, bet) {
+  const [a, b, c] = reels;
+  if (a === '7️⃣' && b === '7️⃣' && c === '7️⃣') {
+    return { payout: bet * 10, label: 'MEGA 777 JACKPOT! (10×)', win: true, bonusCard: true };
+  }
+  if (a === '🚀' && b === '🚀' && c === '🚀') {
+    return { payout: bet * 7, label: 'ROCKET TRIPLE! (7×)', win: true, bonusCard: false };
+  }
+  if (a === '💎' && b === '💎' && c === '💎') {
+    return { payout: bet * 5, label: 'DIAMOND TRIPLE! (5×)', win: true, bonusCard: false };
+  }
+  if (a === b && b === c) {
+    return { payout: bet * 4, label: `TRIPLE ${a}! (4×)`, win: true, bonusCard: false };
+  }
+  if ((a === b && (a === '7️⃣' || a === '💎')) || (b === c && (b === '7️⃣' || b === '💎')) || (a === c && (a === '7️⃣' || a === '💎'))) {
+    return { payout: bet * 2, label: 'HIGH PAIR! (2×)', win: true, bonusCard: false };
+  }
+  if (a === b || b === c || a === c) {
+    return { payout: Math.round(bet * 1.3), label: 'LUCKY PAIR! (1.3×)', win: true, bonusCard: false };
+  }
+  return { payout: 0, label: 'No match — house keeps the chips!', win: false, bonusCard: false };
+}
+
+export function generateRocketCrashPoint() {
+  const r = Math.random();
+  if (r < 0.08) return 1.0; // instant boom!
+  const raw = 0.96 / (1 - r * 0.88);
+  return Math.min(10.0, Math.max(1.1, Math.round(raw * 100) / 100));
+}
+
+export function spinRouletteNumber() {
+  const num = Math.floor(Math.random() * 37); // 0..36
+  const color = num === 0 ? 'ZERO' : ROULETTE_REDS.has(num) ? 'RED' : 'BLACK';
+  return { num, color };
+}
+
+export function evaluateRoulette(spin, pick, bet) {
+  if (pick === 'ZERO') {
+    if (spin.num === 0) return { payout: bet * 12, win: true, label: 'LUCKY ZERO! (12×)' };
+    return { payout: 0, win: false, label: `Landed on ${spin.num} ${spin.color}.` };
+  }
+  if (spin.num === 0) {
+    return { payout: 0, win: false, label: 'Landed on 0 GREEN! House takes all.' };
+  }
+  const isEven = spin.num % 2 === 0;
+  const won =
+    (pick === 'RED' && spin.color === 'RED') ||
+    (pick === 'BLACK' && spin.color === 'BLACK') ||
+    (pick === 'EVEN' && isEven) ||
+    (pick === 'ODD' && !isEven);
+  return won
+    ? { payout: bet * 2, win: true, label: `${spin.num} ${spin.color} — You win 2×!` }
+    : { payout: 0, win: false, label: `${spin.num} ${spin.color} — Better luck next spin!` };
+}
+
+export function pickBriefcaseOutcome(caseType) {
+  // caseType: 'SILVER' (free), 'GOLD' ($400), 'DUCT' (free chaos)
+  const pools = {
+    SILVER: [
+      { id: 'VC_CASH', title: 'Angel Investor Check', desc: 'A hoodie-wearing VC wrote you a check for +$1,800!', cashDelta: 1800, emoji: '💸' },
+      { id: 'HOT_SHARES', title: 'Pre-IPO Allocation', desc: 'You scored 3 free shares in a booming sector!', shares: 3, emoji: '📈' },
+      { id: 'POWERUP', title: 'Executive Perks', desc: 'Found a hidden Corporate Power-Up Card inside!', grantCard: true, emoji: '🃏' },
+      { id: 'BANANA', title: 'A Used Banana Peel', desc: 'Literally just a banana peel and $100 in loose change.', cashDelta: 100, emoji: '🍌' },
+    ],
+    GOLD: [
+      { id: 'MEGA_VC', title: 'Series B Jackpot!', desc: 'Sovereign wealth fund wires you +$3,200!', cashDelta: 3200, emoji: '💰' },
+      { id: 'FREE_UPGRADE', title: 'Free Mega-Upgrade', desc: 'Instant free Branch/HQ upgrade on one of your companies (or +$1,400)!', freeUpgrade: true, fallbackCash: 1400, emoji: '🏗️' },
+      { id: 'WHALE_SHARES', title: '4 Hot Sector Shares', desc: '4 crisp stock certificates worth big money!', shares: 4, emoji: '📊' },
+      { id: 'WEWORK', title: 'Expired WeWork Lease', desc: 'Oops — hidden liability! Pay $600.', cashDelta: -600, emoji: '📄' },
+    ],
+    DUCT: [
+      { id: 'CRYPTO_USB', title: 'Lost Bitcoin USB!', desc: 'Remembered the password! Collect +$2,600!', cashDelta: 2600, emoji: '🔑' },
+      { id: 'TAKEOVER', title: 'Blackmail Folder', desc: 'Instant Hostile Takeover card!', specificCard: 'HOSTILE_TAKEOVER', emoji: '🦈' },
+      { id: 'GLITTER_BOMB', title: 'Glitter Bomb!', desc: 'Covered in sparkles. Pay $450 dry-cleaning bill.', cashDelta: -450, emoji: '✨' },
+      { id: 'DONUT_STASH', title: 'Secret Donut Stash', desc: 'A Tax Haven card taped under a glazed donut!', specificCard: 'TAX_HAVEN', emoji: '🍩' },
+    ],
+  };
+  const list = pools[caseType] || pools.SILVER;
+  return list[Math.floor(Math.random() * list.length)];
+}
