@@ -81,6 +81,8 @@ export class GameEngine {
     return {
       gameId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       turnSeq: 1,
+      rollEventSeq: 0,
+      lastRollEvent: null,
       settings: {
         presetId: preset.id,
         presetName: preset.name,
@@ -285,6 +287,7 @@ export class GameEngine {
     const d2 = 1 + Math.floor(Math.random() * 6);
     const total = d1 + d2;
     const isDoubles = d1 === d2;
+    const oldPos = player.pos;
     this.state.lastDice = [d1, d2];
 
     if (player.inJail) {
@@ -293,6 +296,14 @@ export class GameEngine {
         player.jailTurns = 0;
         this.state.extraRollAvailable = false;
         this.addLog(player.id, `${player.name} rolled doubles (${d1}+${d2}) and escaped Jail!`);
+        this.state.lastRollEvent = {
+          id: (this.state.rollEventSeq = (this.state.rollEventSeq || 0) + 1),
+          playerId: player.id,
+          oldPos,
+          steps: total,
+          dice: [d1, d2],
+          isDoubles,
+        };
         return this.advancePlayerBySteps(player, total, { dice: [d1, d2] });
       }
       player.jailTurns += 1;
@@ -300,6 +311,14 @@ export class GameEngine {
         player.inJail = false;
         player.jailTurns = 0;
         this.addLog(player.id, `${player.name} served 3 turns, paid $500 release fee, and rolled ${total}.`);
+        this.state.lastRollEvent = {
+          id: (this.state.rollEventSeq = (this.state.rollEventSeq || 0) + 1),
+          playerId: player.id,
+          oldPos,
+          steps: total,
+          dice: [d1, d2],
+          isDoubles,
+        };
         this.chargePlayer(player, 500, null, 'Jail release fee', () => {
           this.advancePlayerBySteps(player, total, { dice: [d1, d2] });
         });
@@ -310,6 +329,14 @@ export class GameEngine {
       this.addLog(player.id, `${player.name} rolled ${d1}+${d2} — still stuck in Jail (turn ${player.jailTurns}/3).`);
       this.state.phase = 'POST_ROLL';
       this.state.extraRollAvailable = false;
+      this.state.lastRollEvent = {
+        id: (this.state.rollEventSeq = (this.state.rollEventSeq || 0) + 1),
+        playerId: player.id,
+        oldPos,
+        steps: 0,
+        dice: [d1, d2],
+        isDoubles,
+      };
       this.emit({ type: 'DICE_ROLLED', dice: [d1, d2], playerId: player.id });
       return { ok: true };
     }
@@ -319,6 +346,14 @@ export class GameEngine {
       if (player.doublesCount >= 3) {
         player.doublesCount = 0;
         this.state.extraRollAvailable = false;
+        this.state.lastRollEvent = {
+          id: (this.state.rollEventSeq = (this.state.rollEventSeq || 0) + 1),
+          playerId: player.id,
+          oldPos,
+          steps: 0,
+          dice: [d1, d2],
+          isDoubles,
+        };
         this.sendToJail(player, '3 consecutive doubles! SEC flagged your speedrun.');
         this.emit({ type: 'DICE_ROLLED', dice: [d1, d2], playerId: player.id });
         return { ok: true };
@@ -329,6 +364,14 @@ export class GameEngine {
       this.state.extraRollAvailable = false;
     }
 
+    this.state.lastRollEvent = {
+      id: (this.state.rollEventSeq = (this.state.rollEventSeq || 0) + 1),
+      playerId: player.id,
+      oldPos,
+      steps: total,
+      dice: [d1, d2],
+      isDoubles,
+    };
     return this.advancePlayerBySteps(player, total, { dice: [d1, d2] });
   }
 

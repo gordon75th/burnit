@@ -1,9 +1,51 @@
-import { BOARD_SPACES, getGridPosition, POWERUP_CARDS } from '../data/boardData.js';
+import { BOARD_SIZE, BOARD_SPACES, getGridPosition } from '../data/boardData.js';
 import { getSpaceSvg } from '../data/brandLogos.js';
+import { soundFX } from '../utils/audio.js';
+
+const PIP_LAYOUTS = {
+  1: [4],
+  2: [0, 8],
+  3: [0, 4, 8],
+  4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8],
+  6: [0, 2, 3, 5, 6, 8],
+};
+
+const FACE_TARGET_ROT = {
+  1: { x: 0, y: 0 },
+  2: { x: -90, y: 0 },
+  3: { x: 0, y: -90 },
+  4: { x: 0, y: 90 },
+  5: { x: 90, y: 0 },
+  6: { x: 0, y: 180 },
+};
+
+function renderPipsGrid(val) {
+  const active = new Set(PIP_LAYOUTS[val] || [4]);
+  let html = '';
+  for (let i = 0; i < 9; i++) {
+    html += active.has(i) ? '<span class="pip"></span>' : '<span></span>';
+  }
+  return html;
+}
+
+function build3DCubeHtml(id) {
+  const faces = [1, 2, 3, 4, 5, 6]
+    .map((f) => `<div class="die-face face-${f}">${renderPipsGrid(f)}</div>`)
+    .join('');
+  return `
+    <div class="die-3d-wrap">
+      <div class="die-3d-scene">
+        <div class="die-3d" id="${id}">${faces}</div>
+      </div>
+      <div class="die-shadow"></div>
+    </div>
+  `;
+}
 
 /**
  * Renders the 13x13 MegaCorp Monopoly board with protruding outer price tabs,
- * center activity log, inline dice + action controls, and live stock ticker.
+ * center activity log, inline pip dice + 3D tumbling dice overlay, and token hopping.
  */
 export class BoardRenderer {
   constructor(boardEl, engine, handlers) {
@@ -13,6 +55,20 @@ export class BoardRenderer {
     this.tileEls = new Map();
     this.centerEl = null;
     this.built = false;
+    this.animToken = 0;
+    this.isAnimating = false;
+    this.visualPosOverrides = new Map();
+  }
+
+  cancelAnimations() {
+    this.animToken += 1;
+    this.isAnimating = false;
+    this.visualPosOverrides.clear();
+    const stage = this.centerEl?.querySelector('#diceStageOverlay');
+    if (stage) {
+      stage.classList.add('hidden');
+      stage.innerHTML = '';
+    }
   }
 
   buildSkeleton() {
@@ -68,6 +124,7 @@ export class BoardRenderer {
       <div class="center-ticker-bar" id="centerTicker"></div>
       <div class="center-log-box" id="centerLogBox"></div>
       <div class="center-controls" id="centerControls"></div>
+      <div class="dice-stage-overlay hidden" id="diceStageOverlay"></div>
     `;
     this.boardEl.appendChild(center);
     this.centerEl = center;
@@ -82,11 +139,15 @@ export class BoardRenderer {
     const tokensBySpace = new Map();
     for (const p of state.players) {
       if (p.bankrupt) continue;
-      if (!tokensBySpace.has(p.pos)) tokensBySpace.set(p.pos, []);
-      tokensBySpace.get(p.pos).push(p);
+      const ov = this.visualPosOverrides.get(p.id);
+      const drawPos = ov ? ov.pos : p.pos;
+      if (!tokensBySpace.has(drawPos)) tokensBySpace.set(drawPos, []);
+      tokensBySpace.get(drawPos).push({ player: p, hopping: !!ov?.hopping });
     }
 
     const curr = state.players[state.currentPlayerIndex];
+    const currOv = curr ? this.visualPosOverrides.get(curr.id) : null;
+    const activeDrawPos = curr && !curr.bankrupt ? (currOv ? currOv.pos : curr.pos) : -1;
 
     for (const space of BOARD_SPACES) {
       const tile = this.tileEls.get(space.id);
@@ -98,7 +159,7 @@ export class BoardRenderer {
 
       tile.classList.toggle('is-mortgaged', !!prop?.mortgaged);
       tile.classList.toggle('is-frozen', (prop?.frozenTurns || 0) > 0);
-      tile.classList.toggle('is-current-pos', curr && !curr.bankrupt && curr.pos === space.id);
+      tile.classList.toggle('is-current-pos', activeDrawPos === space.id);
 
       if (prop && prop.ownerId) {
         const owner = state.players.find((p) => p.id === prop.ownerId);
@@ -133,9 +194,9 @@ export class BoardRenderer {
       // Tokens
       const playersHere = tokensBySpace.get(space.id) || [];
       tokEl.innerHTML = playersHere
-        .map((p) => {
+        .map(({ player: p, hopping }) => {
           const isTurn = curr && p.id === curr.id;
-          return `<span class="player-token ${isTurn ? 'active-token' : ''}" style="background:${p.color}" title="${p.name}">${p.avatar}</span>`;
+          return `<span class="player-token ${isTurn ? 'active-token' : ''} ${hopping ? 'token-hopping' : ''}" style="background:${p.color}" title="${p.name}">${p.avatar}</span>`;
         })
         .join('');
     }
@@ -176,7 +237,7 @@ export class BoardRenderer {
       return;
     }
 
-    const canControl = !curr.isBot && (!localPlayerId || curr.id === localPlayerId);
+    const canControl = !this.isAnimating && !curr.isBot && (!localPlayerId || curr.id === localPlayerId);
     const [d1, d2] = state.lastDice || [1, 1];
     const space = BOARD_SPACES[curr.pos];
 
@@ -231,9 +292,9 @@ export class BoardRenderer {
     ctrl.innerHTML = `
       <div class="turn-banner">
         <span class="turn-pill" style="background:${curr.color}">${curr.avatar} ${escapeHtml(curr.name)}</span>
-        <span class="dice-pair" title="Last Roll">
-          <span class="die">${d1}</span>
-          <span class="die">${d2}</span>
+        <span class="dice-pair" title="Last Roll: ${d1} + ${d2}">
+          <span class="die-mini val-${d1}">${renderPipsGrid(d1)}</span>
+          <span class="die-mini val-${d2}">${renderPipsGrid(d2)}</span>
         </span>
       </div>
       <div class="ctrl-actions">${buttonsHtml}</div>
@@ -251,6 +312,105 @@ export class BoardRenderer {
         }
       });
     });
+  }
+
+  playDiceAndHopAnimation(rollEv, state, localPlayerId, isBot, onComplete) {
+    this.cancelAnimations();
+    if (!this.built) this.buildSkeleton();
+    const token = ++this.animToken;
+    this.isAnimating = true;
+
+    const { playerId, oldPos, steps, dice, isDoubles } = rollEv;
+    const [d1, d2] = dice || [1, 1];
+    const total = d1 + d2;
+    const player = state.players.find((p) => p.id === playerId);
+
+    // Pin token visually at oldPos while dice tumble
+    if (steps > 0 && typeof oldPos === 'number') {
+      this.visualPosOverrides.set(playerId, { pos: oldPos, hopping: false });
+    }
+    this.render(state, localPlayerId, true);
+
+    const stage = this.centerEl.querySelector('#diceStageOverlay');
+    const labelText = isDoubles
+      ? `✨ DOUBLES! ${player?.name || ''} rolled ${d1}+${d2} (${total})`
+      : `${player?.name || ''} rolled ${d1} + ${d2} = ${total}`;
+
+    stage.innerHTML = `
+      <div class="dice-3d-row">
+        ${build3DCubeHtml('dieCube1')}
+        ${build3DCubeHtml('dieCube2')}
+      </div>
+      <div class="dice-result-pill ${isDoubles ? 'is-doubles' : ''}" id="diceResultPill">${escapeHtml(labelText)}</div>
+    `;
+    stage.classList.remove('hidden');
+
+    const c1 = stage.querySelector('#dieCube1');
+    const c2 = stage.querySelector('#dieCube2');
+    const pill = stage.querySelector('#diceResultPill');
+
+    // Initial tilted pose (no transition)
+    c1.style.transition = 'none';
+    c2.style.transition = 'none';
+    c1.style.transform = 'translateY(-44px) scale(0.68) rotateX(40deg) rotateY(45deg) rotateZ(-25deg)';
+    c2.style.transform = 'translateY(-44px) scale(0.68) rotateX(-35deg) rotateY(120deg) rotateZ(25deg)';
+    // Force reflow
+    void c1.offsetWidth;
+
+    const tumbleMs = isBot ? 520 : 680;
+    const holdMs = isBot ? 220 : 340;
+    const r1 = FACE_TARGET_ROT[d1] || { x: 0, y: 0 };
+    const r2 = FACE_TARGET_ROT[d2] || { x: 0, y: 0 };
+
+    requestAnimationFrame(() => {
+      if (token !== this.animToken) return;
+      soundFX.dice();
+      c1.style.transition = `transform ${tumbleMs}ms cubic-bezier(0.2, 1.16, 0.36, 1)`;
+      c2.style.transition = `transform ${tumbleMs}ms cubic-bezier(0.2, 1.16, 0.36, 1)`;
+      c1.style.transform = `translateY(0) scale(1) rotateX(${720 + r1.x}deg) rotateY(${720 + r1.y}deg) rotateZ(0deg)`;
+      c2.style.transform = `translateY(0) scale(1) rotateX(${1080 + r2.x}deg) rotateY(${720 + r2.y}deg) rotateZ(0deg)`;
+    });
+
+    setTimeout(() => {
+      if (token !== this.animToken) return;
+      pill.classList.add('show');
+    }, Math.round(tumbleMs * 0.78));
+
+    setTimeout(() => {
+      if (token !== this.animToken) return;
+      stage.classList.add('hidden');
+      stage.innerHTML = '';
+
+      if (!steps || steps <= 0 || typeof oldPos !== 'number') {
+        this.visualPosOverrides.clear();
+        this.isAnimating = false;
+        onComplete?.();
+        return;
+      }
+
+      const stepMs = isBot ? 55 : Math.min(95, Math.floor(820 / steps));
+      let hop = 0;
+      const doHop = () => {
+        if (token !== this.animToken) return;
+        hop += 1;
+        const nextPos = (oldPos + hop) % BOARD_SIZE;
+        this.visualPosOverrides.set(playerId, { pos: nextPos, hopping: true });
+        soundFX.hop();
+        this.render(state, localPlayerId, true);
+
+        if (hop < steps) {
+          setTimeout(doHop, stepMs);
+        } else {
+          setTimeout(() => {
+            if (token !== this.animToken) return;
+            this.visualPosOverrides.clear();
+            this.isAnimating = false;
+            onComplete?.();
+          }, 110);
+        }
+      };
+      doHop();
+    }, tumbleMs + holdMs);
   }
 }
 

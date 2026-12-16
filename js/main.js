@@ -1,4 +1,5 @@
 import { LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js';
+import { getFallbackLogoSvg } from './data/brandLogos.js';
 import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js';
 import { AIBotController } from './engine/aiBot.js';
 import { MultiplayerManager, generateRoomCode, getClientUuid } from './net/multiplayer.js';
@@ -18,6 +19,7 @@ const stateUI = {
   roomCode: generateRoomCode(),
   localPlayerId: null, // null in LOCAL pass-and-play; player.id in ONLINE
   zoomed: false,
+  lastAnimatedRollId: 0,
   roster: [
     { id: 'p1', name: 'Alex', color: PLAYER_COLORS[0].hex, avatar: PLAYER_AVATARS[0], isBot: false, peerUuid: null },
     { id: 'p2', name: 'Mia', color: PLAYER_COLORS[1].hex, avatar: PLAYER_AVATARS[1], isBot: true, peerUuid: null },
@@ -116,11 +118,15 @@ const net = new MultiplayerManager({
       .join('');
   },
   onGameState: (remoteState, myUuid) => {
+    const firstEnter = $('#gameScreen').classList.contains('hidden');
     engine.state = remoteState;
     const me = remoteState.players.find((p) => p.peerId === myUuid);
     stateUI.localPlayerId = me ? me.id : null;
-    enterGameScreen();
-    renderAll();
+    if (firstEnter) {
+      stateUI.lastAnimatedRollId = remoteState.lastRollEvent?.id || 0;
+      enterGameScreen();
+    }
+    handleStatePresentation(false);
   },
 });
 
@@ -130,9 +136,7 @@ aiBot = new AIBotController(engine, (res) => {
 
 engine.subscribe((st, ev) => {
   if (!ev) return;
-  if (ev.type === 'DICE_ROLLED' || ev.type === 'PLAYER_MOVED') {
-    if (ev.dice) soundFX.dice();
-  } else if (ev.type === 'PROPERTY_BOUGHT' || ev.type === 'UPGRADED') {
+  if (ev.type === 'PROPERTY_BOUGHT' || ev.type === 'UPGRADED') {
     soundFX.buy();
   } else if (ev.type === 'TO_JAIL') {
     soundFX.siren();
@@ -141,8 +145,26 @@ engine.subscribe((st, ev) => {
   }
 });
 
+// Automatic inline SVG fallback if any brand logo image ever fails to load
+document.addEventListener(
+  'error',
+  (ev) => {
+    const el = ev.target;
+    if (el && el.tagName === 'IMG' && el.dataset.fallbackLogo) {
+      const fallback = getFallbackLogoSvg(el.dataset.fallbackLogo);
+      if (fallback) {
+        const wrap = document.createElement('span');
+        wrap.innerHTML = fallback;
+        if (wrap.firstElementChild) el.replaceWith(wrap.firstElementChild);
+      }
+    }
+  },
+  true
+);
+
 function dispatchGameAction(action, explicitActorId = null) {
   soundFX.unlock();
+  if (boardRenderer.isAnimating) return;
   if (net.role === 'GUEST') {
     net.sendToHost({ type: 'ACTION_INTENT', action });
     return;
@@ -164,13 +186,34 @@ function afterStateMutated() {
       localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(engine.state));
     } catch {}
   }
-  renderAll();
-  aiBot.scheduleNext();
+  handleStatePresentation(true);
 }
 
-function renderAll() {
-  if (!engine.state) return;
+function handleStatePresentation(isHostOrLocal) {
   const s = engine.state;
+  if (!s) return;
+  const rollEv = s.lastRollEvent;
+
+  if (rollEv && rollEv.id !== stateUI.lastAnimatedRollId) {
+    stateUI.lastAnimatedRollId = rollEv.id;
+    const roller = s.players.find((p) => p.id === rollEv.playerId);
+    minigameRenderer.closeAll();
+    updateTopPills(s);
+    hudRenderer.render(s, stateUI.localPlayerId);
+    boardRenderer.playDiceAndHopAnimation(rollEv, s, stateUI.localPlayerId, !!roller?.isBot, () => {
+      renderAll();
+      if (isHostOrLocal) aiBot.scheduleNext();
+    });
+    return;
+  }
+
+  renderAll();
+  if (isHostOrLocal && !boardRenderer.isAnimating) {
+    aiBot.scheduleNext();
+  }
+}
+
+function updateTopPills(s) {
   const roundLabel =
     s.settings.winMode === 'ROUNDS'
       ? `Round ${Math.min(s.round, s.settings.maxRounds)} / ${s.settings.maxRounds}`
@@ -183,9 +226,17 @@ function renderAll() {
   } else {
     $('#roomPill').classList.add('hidden');
   }
+}
+
+function renderAll() {
+  if (!engine.state) return;
+  const s = engine.state;
+  updateTopPills(s);
 
   boardRenderer.render(s, stateUI.localPlayerId, net.role !== 'GUEST');
-  minigameRenderer.render(s, stateUI.localPlayerId);
+  if (!boardRenderer.isAnimating) {
+    minigameRenderer.render(s, stateUI.localPlayerId);
+  }
   hudRenderer.render(s, stateUI.localPlayerId);
 }
 
@@ -231,6 +282,7 @@ function initLobby() {
       if (!raw) return;
       engine.state = JSON.parse(raw);
       stateUI.localPlayerId = null;
+      stateUI.lastAnimatedRollId = engine.state.lastRollEvent?.id || 0;
       enterGameScreen();
       renderAll();
       aiBot.scheduleNext();
@@ -416,6 +468,7 @@ function startNewMatch() {
     stateUI.localPlayerId = null;
   }
 
+  stateUI.lastAnimatedRollId = engine.state.lastRollEvent?.id || 0;
   enterGameScreen();
   renderAll();
   aiBot.scheduleNext();
@@ -429,6 +482,7 @@ function enterGameScreen() {
 
 function returnToLobby() {
   aiBot.cancel();
+  boardRenderer.cancelAnimations();
   minigameRenderer.closeAll();
   hudRenderer.closeModal();
   $('#gameScreen').classList.add('hidden');

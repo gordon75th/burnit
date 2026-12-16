@@ -307,8 +307,15 @@ export const BRAND_LOGOS = {
   </svg>`,
 };
 
+export function getFallbackLogoSvg(logoId) {
+  return BRAND_LOGOS[logoId] || '';
+}
+
 export function getSpaceSvg(space) {
-  if (space.logoId && BRAND_LOGOS[space.logoId]) return BRAND_LOGOS[space.logoId];
+  if (space.logoId) {
+    const safeName = String(space.name || space.logoId).replaceAll('"', '&quot;');
+    return `<img class="brand-logo-img" src="assets/logos/${space.logoId}.svg" alt="${safeName}" data-fallback-logo="${space.logoId}" loading="eager" draggable="false">`;
+  }
   switch (space.type) {
     case 'CORNER_GO': return BRAND_LOGOS.corner_go;
     case 'CORNER_JAIL': return BRAND_LOGOS.corner_jail;
