@@ -100,6 +100,25 @@ export class MinigameRenderer {
       return;
     }
 
+    if (pending.type === 'PAY_RENT') {
+      const key = `RENT_${pending.spaceId}_${pending.rent}_${actor.cash}_${pending.canUseShield ? 1 : 0}`;
+      if (this.activeKey !== key) {
+        this.activeKey = key;
+        this.renderPayRent(state, actor, pending);
+      }
+      return;
+    }
+
+    if (pending.type === 'OWN_UPGRADE_PROMPT') {
+      const lvl = state.properties[pending.spaceId]?.level || 0;
+      const key = `OWN_UPG_${pending.spaceId}_${actor.cash}_${lvl}`;
+      if (this.activeKey !== key) {
+        this.activeKey = key;
+        this.renderOwnUpgradePrompt(state, actor, pending);
+      }
+      return;
+    }
+
     if (pending.type === 'NEWS_CARD') {
       const key = `NEWS_${pending.card.id}`;
       if (this.activeKey !== key) {
@@ -158,6 +177,122 @@ export class MinigameRenderer {
     `);
     this.overlayEl.querySelector('#mgBuyBtn').onclick = () => this.dispatchAction({ type: 'BUY_PROPERTY' });
     this.overlayEl.querySelector('#mgPassBtn').onclick = () => this.dispatchAction({ type: 'DECLINE_PROPERTY' });
+  }
+
+  renderPayRent(state, player, pending) {
+    const space = BOARD_SPACES[pending.spaceId];
+    const owner = state.players.find((p) => p.id === pending.ownerId);
+    const bd = pending.breakdown || {};
+    const secName = space.sector
+      ? SECTORS[space.sector].name
+      : space.type === 'FINTECH'
+        ? 'Fintech Network'
+        : 'Logistics Utility';
+    const canPay = player.cash >= pending.rent;
+    const afterCash = player.cash - pending.rent;
+
+    const rows = [];
+    if (bd.kind === 'COMPANY') {
+      rows.push(`<div class="rb-row"><span>Building Tier</span><b>${escapeHtml(bd.levelLabel || 'Base Rent')}</b></div>`);
+      if (bd.fullSectorBonus) {
+        rows.push(`<div class="rb-row boost"><span>Sector Monopoly</span><b>2× Base Rent</b></div>`);
+      }
+      if (bd.scandalHalved) {
+        rows.push(`<div class="rb-row discount"><span>PR Scandal Active</span><b>-50% Rent</b></div>`);
+      }
+      rows.push(`<div class="rb-row"><span>Market Impact</span><b>+5% ${escapeHtml(bd.sectorCode || '')}</b></div>`);
+      if (bd.dividendPreview?.length) {
+        const divList = bd.dividendPreview.map((d) => `${escapeHtml(d.name)} +$${d.amount}`).join(', ');
+        rows.push(`<div class="rb-row"><span>Sector Dividends</span><b>${divList}</b></div>`);
+      }
+    } else if (bd.kind === 'FINTECH') {
+      rows.push(`<div class="rb-row"><span>Stations Owned</span><b>${bd.ownedCount || 1} / 4</b></div>`);
+    } else if (bd.kind === 'LOGISTICS') {
+      rows.push(`<div class="rb-row"><span>Hubs Owned</span><b>${bd.ownedCount || 1} / 2</b></div>`);
+      rows.push(`<div class="rb-row"><span>Dice Formula</span><b>${bd.diceTotal || 7} × $${bd.multiplier || 60}</b></div>`);
+    }
+
+    this.showModal(`
+      <div class="deed-banner" style="background:${space.color};color:${space.textColor}">
+        <span>💸 RENT DUE · ${escapeHtml(secName)}</span>
+        <b>$${pending.rent.toLocaleString()}</b>
+      </div>
+      <div class="offer-logo">${getSpaceSvg(space)}</div>
+      <h2 class="modal-title">${escapeHtml(space.name)}</h2>
+      <div class="rent-owner-line">
+        <span>Owned by</span>
+        <span class="rent-owner-chip" style="background:${owner?.color || '#64748b'}">${owner?.avatar || '🏢'} ${escapeHtml(owner?.name || 'Rival')}</span>
+      </div>
+      <div class="rent-amount-hero ${canPay ? '' : 'shortfall'}">-$${pending.rent.toLocaleString()}</div>
+      <div class="rent-breakdown-card">${rows.join('')}</div>
+      <p class="modal-sub">
+        Your Cash: <b>$${player.cash.toLocaleString()}</b> ·
+        ${canPay
+          ? `After Rent: <b>$${afterCash.toLocaleString()}</b>`
+          : `<span class="text-danger"><b>Short by $${(pending.rent - player.cash).toLocaleString()}!</b></span>`}
+      </p>
+      <div class="modal-actions wrap">
+        <button class="btn ${canPay ? 'btn-danger' : 'btn-amber'} btn-lg" id="mgPayRentBtn">
+          ${canPay ? `💸 Pay $${pending.rent.toLocaleString()} Rent` : `⚠️ Raise Cash ($${(pending.rent - player.cash).toLocaleString()} short)`}
+        </button>
+        ${pending.canUseShield ? `<button class="btn btn-teal btn-lg" id="mgRentShieldBtn">🛡️ Use Rent Shield ($0)</button>` : ''}
+      </div>
+    `);
+
+    this.overlayEl.querySelector('#mgPayRentBtn').onclick = () => {
+      if (canPay) soundFX.rent();
+      else soundFX.siren();
+      this.dispatchAction({ type: 'PAY_RENT' });
+    };
+    const shieldBtn = this.overlayEl.querySelector('#mgRentShieldBtn');
+    if (shieldBtn) {
+      shieldBtn.onclick = () => {
+        soundFX.shield();
+        this.dispatchAction({ type: 'USE_RENT_SHIELD' });
+      };
+    }
+  }
+
+  renderOwnUpgradePrompt(state, player, pending) {
+    const space = BOARD_SPACES[pending.spaceId];
+    const prop = state.properties[pending.spaceId];
+    const levelNames = ['Base', '1 Branch ★', '2 Branches ★★', '3 Branches ★★★', '4 Branches ★★★★', 'Mega-HQ 🏢'];
+    const curLvl = prop?.level || 0;
+    const nextLvl = Math.min(5, curLvl + 1);
+    const curRent = this.engine.calculateRent(space.id);
+    const nextRent = space.rents[nextLvl] || curRent;
+
+    this.showModal(`
+      <div class="deed-banner" style="background:${space.color};color:${space.textColor}">
+        <span>🏗️ YOUR COMPANY · QUICK UPGRADE</span>
+        <b>$${space.upgradeCost.toLocaleString()}</b>
+      </div>
+      <div class="offer-logo">${getSpaceSvg(space)}</div>
+      <h2 class="modal-title">${escapeHtml(space.name)}</h2>
+      <div class="upgrade-compare-box">
+        <div class="uc-col">
+          <small>Current</small>
+          <b>${levelNames[curLvl]}</b>
+          <span>$${curRent.toLocaleString()} rent</span>
+        </div>
+        <div class="uc-arrow">→</div>
+        <div class="uc-col next">
+          <small>After Upgrade</small>
+          <b>${levelNames[nextLvl]}</b>
+          <span>$${nextRent.toLocaleString()} rent</span>
+        </div>
+      </div>
+      <p class="modal-sub">
+        Your Cash: <b>$${player.cash.toLocaleString()}</b>${space.sector ? ` · Boosts <b>${space.sector}</b> stock +6%` : ''}
+      </p>
+      <div class="modal-actions">
+        <button class="btn btn-success" id="mgOwnUpgYes">🏗️ Upgrade ($${space.upgradeCost.toLocaleString()})</button>
+        <button class="btn btn-ghost" id="mgOwnUpgNo">Skip</button>
+      </div>
+    `);
+
+    this.overlayEl.querySelector('#mgOwnUpgYes').onclick = () => this.dispatchAction({ type: 'OWN_UPGRADE_ACCEPT' });
+    this.overlayEl.querySelector('#mgOwnUpgNo').onclick = () => this.dispatchAction({ type: 'OWN_UPGRADE_SKIP' });
   }
 
   renderAuction(state, auc, localPlayerId) {

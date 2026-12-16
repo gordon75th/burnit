@@ -81,8 +81,11 @@ export class GameEngine {
     return {
       gameId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       turnSeq: 1,
+      actionSeq: 1,
       rollEventSeq: 0,
       lastRollEvent: null,
+      rentEventSeq: 0,
+      lastRentEvent: null,
       settings: {
         presetId: preset.id,
         presetName: preset.name,
@@ -208,6 +211,65 @@ export class GameEngine {
     return 0;
   }
 
+  getRentBreakdown(spaceId, diceTotal = 7, tenantId = null) {
+    const space = BOARD_SPACES[spaceId];
+    const prop = this.state.properties[spaceId];
+    const rent = this.calculateRent(spaceId, diceTotal);
+    const levelNames = ['Base Rent', '1 Branch ★', '2 Branches ★★', '3 Branches ★★★', '4 Branches ★★★★', 'Mega-HQ 🏢'];
+
+    if (!space || !prop || !prop.ownerId) {
+      return { rent: 0, kind: space?.type || 'COMPANY', dividendPreview: [] };
+    }
+
+    if (space.type === 'COMPANY') {
+      const fullSectorBonus = prop.level === 0 && this.ownsFullSector(prop.ownerId, space.sector);
+      const scandal = this.state.sectorScandals[space.sector];
+      const scandalHalved = !!(scandal && scandal.ownerId === prop.ownerId && scandal.turnsLeft > 0);
+      const dividendPreview = [];
+      for (const p of this.state.players) {
+        if (p.bankrupt || p.id === tenantId) continue;
+        const shares = p.stocks?.[space.sector] || 0;
+        if (shares > 0 && rent > 0) {
+          dividendPreview.push({
+            playerId: p.id,
+            name: p.name,
+            color: p.color,
+            shares,
+            amount: Math.max(25, Math.min(750, Math.round(rent * 0.12 * shares))),
+          });
+        }
+      }
+      return {
+        rent,
+        kind: 'COMPANY',
+        baseRent: space.rents[0],
+        level: prop.level,
+        levelLabel: levelNames[prop.level] || 'Base Rent',
+        fullSectorBonus,
+        scandalHalved,
+        sectorCode: space.sector,
+        sectorName: SECTORS[space.sector]?.name || space.sector,
+        dividendPreview,
+      };
+    }
+
+    if (space.type === 'FINTECH') {
+      const ownedCount = BOARD_SPACES.filter(
+        (s) => s.type === 'FINTECH' && this.state.properties[s.id]?.ownerId === prop.ownerId && !this.state.properties[s.id]?.mortgaged
+      ).length;
+      return { rent, kind: 'FINTECH', ownedCount, dividendPreview: [] };
+    }
+
+    if (space.type === 'LOGISTICS') {
+      const ownedCount = BOARD_SPACES.filter(
+        (s) => s.type === 'LOGISTICS' && this.state.properties[s.id]?.ownerId === prop.ownerId && !this.state.properties[s.id]?.mortgaged
+      ).length;
+      return { rent, kind: 'LOGISTICS', ownedCount, diceTotal, multiplier: ownedCount >= 2 ? 160 : 60, dividendPreview: [] };
+    }
+
+    return { rent, kind: space.type, dividendPreview: [] };
+  }
+
   grantRandomCard(playerId) {
     const p = this.getPlayer(playerId);
     if (!p) return null;
@@ -220,6 +282,14 @@ export class GameEngine {
    * Authoritative action dispatcher. Returns { ok, error?, event? }
    */
   dispatch(action, actorPlayerId = null) {
+    const res = this.dispatchCore(action, actorPlayerId);
+    if (res?.ok && this.state) {
+      this.state.actionSeq = (this.state.actionSeq || 0) + 1;
+    }
+    return res;
+  }
+
+  dispatchCore(action, actorPlayerId = null) {
     if (!this.state || this.state.phase === 'GAME_OVER') {
       return { ok: false, error: 'Game is not active.' };
     }
@@ -248,6 +318,10 @@ export class GameEngine {
       case 'JAIL_DONUT_ATTEMPT': return this.handleJailDonut(curr, action.success);
       case 'BUY_PROPERTY': return this.handleBuyProperty(curr);
       case 'DECLINE_PROPERTY': return this.handleDeclineProperty(curr);
+      case 'PAY_RENT': return this.handlePayRent(curr, false);
+      case 'USE_RENT_SHIELD': return this.handlePayRent(curr, true);
+      case 'OWN_UPGRADE_ACCEPT': return this.handleOwnUpgradePrompt(curr, true);
+      case 'OWN_UPGRADE_SKIP': return this.handleOwnUpgradePrompt(curr, false);
       case 'ACK_NEWS': return this.handleAckNews(curr);
       case 'RESOLVE_DEBT': return this.handleResolveDebt(curr);
       case 'UPGRADE_PROPERTY': return this.handleUpgradeProperty(curr, action.spaceId);
@@ -303,6 +377,7 @@ export class GameEngine {
           steps: total,
           dice: [d1, d2],
           isDoubles,
+          passedGo: oldPos + total >= BOARD_SIZE,
         };
         return this.advancePlayerBySteps(player, total, { dice: [d1, d2] });
       }
@@ -318,6 +393,7 @@ export class GameEngine {
           steps: total,
           dice: [d1, d2],
           isDoubles,
+          passedGo: oldPos + total >= BOARD_SIZE,
         };
         this.chargePlayer(player, 500, null, 'Jail release fee', () => {
           this.advancePlayerBySteps(player, total, { dice: [d1, d2] });
@@ -336,6 +412,7 @@ export class GameEngine {
         steps: 0,
         dice: [d1, d2],
         isDoubles,
+        passedGo: false,
       };
       this.emit({ type: 'DICE_ROLLED', dice: [d1, d2], playerId: player.id });
       return { ok: true };
@@ -353,6 +430,7 @@ export class GameEngine {
           steps: 0,
           dice: [d1, d2],
           isDoubles,
+          passedGo: false,
         };
         this.sendToJail(player, '3 consecutive doubles! SEC flagged your speedrun.');
         this.emit({ type: 'DICE_ROLLED', dice: [d1, d2], playerId: player.id });
@@ -371,6 +449,7 @@ export class GameEngine {
       steps: total,
       dice: [d1, d2],
       isDoubles,
+      passedGo: oldPos + total >= BOARD_SIZE,
     };
     return this.advancePlayerBySteps(player, total, { dice: [d1, d2] });
   }
@@ -530,7 +609,15 @@ export class GameEngine {
         };
       } else if (prop.ownerId === player.id) {
         this.addLog(player.id, `${player.name} visited their own company (${space.name}).`);
-        this.state.phase = 'POST_ROLL';
+        if (!player.isBot && this.canUpgradeProperty(player.id, spaceId)) {
+          this.state.pendingAction = {
+            type: 'OWN_UPGRADE_PROMPT',
+            playerId: player.id,
+            spaceId,
+          };
+        } else {
+          this.state.phase = 'POST_ROLL';
+        }
       } else if (prop.mortgaged) {
         this.addLog(player.id, `${player.name} landed on ${space.name} (mortgaged — $0 rent).`);
         this.state.phase = 'POST_ROLL';
@@ -539,21 +626,21 @@ export class GameEngine {
         this.state.phase = 'POST_ROLL';
       } else {
         const owner = this.getPlayer(prop.ownerId);
-        // Check Rent Shield
-        const shieldIdx = player.cards.indexOf('RENT_SHIELD');
-        if (shieldIdx !== -1) {
-          player.cards.splice(shieldIdx, 1);
-          this.addLog(player.id, `${player.name}'s Rent Shield blocked all rent at ${space.name}!`);
+        const breakdown = this.getRentBreakdown(spaceId, diceTotal, player.id);
+        if (breakdown.rent <= 0) {
           this.state.phase = 'POST_ROLL';
         } else {
-          const rent = this.calculateRent(spaceId, diceTotal);
-          this.chargePlayer(player, rent, owner, `rent at ${space.name}`, () => {
-            if (space.sector) {
-              adjustSectorPrice(this.state.stocks, space.sector, 0.05);
-              this.distributeSectorDividends(space.sector, rent, player.id);
-            }
-            this.state.phase = 'POST_ROLL';
-          });
+          this.state.pendingAction = {
+            type: 'PAY_RENT',
+            playerId: player.id,
+            ownerId: owner.id,
+            spaceId,
+            rent: breakdown.rent,
+            diceTotal,
+            canUseShield: player.cards.includes('RENT_SHIELD'),
+            breakdown,
+          };
+          this.addLog(player.id, `${player.name} landed on ${owner.name}'s ${space.name} — $${breakdown.rent.toLocaleString()} rent due!`);
         }
       }
     }
@@ -583,7 +670,7 @@ export class GameEngine {
     }
   }
 
-  chargePlayer(player, amount, recipient, reason, onPaid = null) {
+  chargePlayer(player, amount, recipient, reason, onPaid = null, meta = null) {
     if (amount <= 0) {
       if (onPaid) onPaid();
       return;
@@ -605,9 +692,83 @@ export class GameEngine {
         amountOwed: amount,
         recipientId: recipient ? recipient.id : null,
         reason,
+        ...(meta || {}),
       };
       this.addLog(player.id, `⚠️ ${player.name} owes $${amount.toLocaleString()} (${reason}) and must raise cash!`);
     }
+  }
+
+  handlePayRent(player, useShield = false) {
+    const pending = this.state.pendingAction;
+    if (!pending || pending.type !== 'PAY_RENT' || pending.playerId !== player.id) {
+      return { ok: false };
+    }
+    const space = BOARD_SPACES[pending.spaceId];
+    const owner = this.getPlayer(pending.ownerId);
+
+    if (useShield) {
+      const idx = player.cards.indexOf('RENT_SHIELD');
+      if (idx === -1) return { ok: false, error: 'No Rent Shield card.' };
+      player.cards.splice(idx, 1);
+      this.state.pendingAction = null;
+      this.state.phase = 'POST_ROLL';
+      this.addLog(player.id, `🛡️ ${player.name} used Rent Shield to block $${pending.rent.toLocaleString()} rent at ${space.name}!`);
+      this.state.lastRentEvent = {
+        id: (this.state.rentEventSeq = (this.state.rentEventSeq || 0) + 1),
+        payerId: player.id,
+        ownerId: owner ? owner.id : null,
+        spaceId: space.id,
+        amount: pending.rent,
+        shielded: true,
+      };
+      this.finalizeTurnCheck();
+      this.emit({ type: 'RENT_SHIELDED', playerId: player.id, ownerId: owner?.id, spaceId: space.id, amount: pending.rent });
+      return { ok: true };
+    }
+
+    this.state.pendingAction = null;
+    this.chargePlayer(
+      player,
+      pending.rent,
+      owner,
+      `rent at ${space.name}`,
+      () => {
+        if (space.sector) {
+          adjustSectorPrice(this.state.stocks, space.sector, 0.05);
+          this.distributeSectorDividends(space.sector, pending.rent, player.id);
+        }
+        this.state.lastRentEvent = {
+          id: (this.state.rentEventSeq = (this.state.rentEventSeq || 0) + 1),
+          payerId: player.id,
+          ownerId: owner ? owner.id : null,
+          spaceId: space.id,
+          amount: pending.rent,
+          shielded: false,
+        };
+        this.state.phase = 'POST_ROLL';
+      },
+      { rentSpaceId: space.id }
+    );
+    this.finalizeTurnCheck();
+    if (this.state.pendingAction?.type !== 'DEBT_RESOLUTION') {
+      this.emit({ type: 'RENT_PAID', playerId: player.id, ownerId: owner?.id, spaceId: space.id, amount: pending.rent });
+    }
+    return { ok: true };
+  }
+
+  handleOwnUpgradePrompt(player, accept) {
+    const pending = this.state.pendingAction;
+    if (!pending || pending.type !== 'OWN_UPGRADE_PROMPT' || pending.playerId !== player.id) {
+      return { ok: false };
+    }
+    if (accept) {
+      const res = this.handleUpgradeProperty(player, pending.spaceId);
+      if (!res.ok) return res;
+    }
+    this.state.pendingAction = null;
+    this.state.phase = 'POST_ROLL';
+    this.finalizeTurnCheck();
+    return { ok: true };
   }
 
   handleResolveDebt(player) {
@@ -619,6 +780,21 @@ export class GameEngine {
       player.cash -= pending.amountOwed;
       if (recipient) recipient.cash += pending.amountOwed;
       this.addLog(player.id, `${player.name} raised the cash and paid $${pending.amountOwed.toLocaleString()}!`);
+      if (typeof pending.rentSpaceId === 'number') {
+        const rentSpace = BOARD_SPACES[pending.rentSpaceId];
+        if (rentSpace?.sector) {
+          adjustSectorPrice(this.state.stocks, rentSpace.sector, 0.05);
+          this.distributeSectorDividends(rentSpace.sector, pending.amountOwed, player.id);
+        }
+        this.state.lastRentEvent = {
+          id: (this.state.rentEventSeq = (this.state.rentEventSeq || 0) + 1),
+          payerId: player.id,
+          ownerId: pending.recipientId || null,
+          spaceId: pending.rentSpaceId,
+          amount: pending.amountOwed,
+          shielded: false,
+        };
+      }
       this.state.pendingAction = null;
       this.state.phase = 'POST_ROLL';
       this.finalizeTurnCheck();

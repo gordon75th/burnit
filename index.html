@@ -28,8 +28,11 @@
       </div>
 
       <div id="resumeBanner" class="resume-banner hidden">
-        <span>💾 You have a saved local match in progress!</span>
-        <button type="button" class="btn btn-primary btn-sm" id="resumeGameBtn">Resume Saved Game</button>
+        <span id="resumeSummary">💾 You have a saved local match in progress!</span>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-sm" id="resumeGameBtn">Resume</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="discardSaveBtn">Discard</button>
+        </div>
       </div>
 
       <!-- LOCAL & HOST CONFIG -->

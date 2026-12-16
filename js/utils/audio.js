@@ -97,6 +97,32 @@ class SoundFX {
       this.tone(f, 0.24, 'triangle', 0.14, i * 0.1);
     });
   }
+
+  goBonus() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      this.tone(f, 0.14, 'triangle', 0.11, i * 0.055);
+    });
+  }
+
+  rentCollected() {
+    this.tone(880, 0.09, 'triangle', 0.1, 0);
+    this.tone(1174.66, 0.15, 'triangle', 0.12, 0.07);
+  }
+
+  shield() {
+    this.tone(587.33, 0.08, 'sine', 0.11, 0);
+    this.tone(880, 0.12, 'sine', 0.11, 0.06);
+    this.tone(1318.5, 0.18, 'triangle', 0.09, 0.12);
+  }
+
+  dividend() {
+    this.tone(740, 0.07, 'sine', 0.07, 0);
+    this.tone(987.77, 0.11, 'sine', 0.08, 0.06);
+  }
+
+  click() {
+    this.tone(620, 0.03, 'sine', 0.04, 0);
+  }
 }
 
 export const soundFX = new SoundFX();

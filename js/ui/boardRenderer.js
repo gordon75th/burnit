@@ -1,4 +1,4 @@
-import { BOARD_SIZE, BOARD_SPACES, getGridPosition } from '../data/boardData.js';
+import { BOARD_SIZE, BOARD_SPACES, SECTORS, getGridPosition } from '../data/boardData.js';
 import { getSpaceSvg } from '../data/brandLogos.js';
 import { soundFX } from '../utils/audio.js';
 
@@ -58,6 +58,7 @@ export class BoardRenderer {
     this.animToken = 0;
     this.isAnimating = false;
     this.visualPosOverrides = new Map();
+    this.lastState = null;
   }
 
   cancelAnimations() {
@@ -69,6 +70,7 @@ export class BoardRenderer {
       stage.classList.add('hidden');
       stage.innerHTML = '';
     }
+    this.hideTooltip();
   }
 
   buildSkeleton() {
@@ -109,8 +111,11 @@ export class BoardRenderer {
       `;
 
       tile.addEventListener('click', () => {
+        this.hideTooltip();
         this.handlers.onTileClick?.(space.id);
       });
+      tile.addEventListener('mouseenter', () => this.showTooltip(space.id));
+      tile.addEventListener('mouseleave', () => this.hideTooltip());
 
       this.boardEl.appendChild(tile);
       this.tileEls.set(space.id, tile);
@@ -124,6 +129,7 @@ export class BoardRenderer {
       <div class="center-ticker-bar" id="centerTicker"></div>
       <div class="center-log-box" id="centerLogBox"></div>
       <div class="center-controls" id="centerControls"></div>
+      <div class="board-tooltip hidden" id="boardTooltip"></div>
       <div class="dice-stage-overlay hidden" id="diceStageOverlay"></div>
     `;
     this.boardEl.appendChild(center);
@@ -131,9 +137,65 @@ export class BoardRenderer {
     this.built = true;
   }
 
+  showTooltip(spaceId) {
+    const tip = this.centerEl?.querySelector('#boardTooltip');
+    const state = this.lastState;
+    if (!tip || !state || this.isAnimating) return;
+    const space = BOARD_SPACES[spaceId];
+    if (!space) return;
+
+    const prop = state.properties[spaceId];
+    if (!prop && !space.subtitle) {
+      this.hideTooltip();
+      return;
+    }
+
+    if (!prop) {
+      tip.innerHTML = `<b>${escapeHtml(space.name)}</b><span>${escapeHtml(space.subtitle || '')}</span>`;
+      tip.classList.remove('hidden');
+      return;
+    }
+
+    const owner = prop.ownerId ? state.players.find((p) => p.id === prop.ownerId) : null;
+    const secLabel = space.sector ? SECTORS[space.sector]?.name : space.type === 'FINTECH' ? 'Fintech' : 'Logistics';
+    const liveRent = prop.ownerId
+      ? space.type === 'LOGISTICS'
+        ? `${this.engine.calculateRent(spaceId, 1) }× Dice`
+        : `$${this.engine.calculateRent(spaceId).toLocaleString()}`
+      : `$${(space.rents?.[0] || 0).toLocaleString()} base`;
+
+    const levelNames = ['Base', '1 Branch', '2 Branches', '3 Branches', '4 Branches', 'Mega-HQ'];
+    const statusText = prop.mortgaged
+      ? 'Mortgaged'
+      : prop.frozenTurns > 0
+        ? `DDoS Frozen (${prop.frozenTurns}r)`
+        : owner
+          ? `${levelNames[prop.level] || 'Base'} · Rent ${liveRent}`
+          : `Price $${space.price.toLocaleString()} · ${liveRent}`;
+
+    tip.innerHTML = `
+      <div class="bt-top">
+        <span class="bt-dot" style="background:${space.color}"></span>
+        <b>${escapeHtml(space.name)}</b>
+        <span class="bt-sec">${escapeHtml(secLabel)}</span>
+      </div>
+      <div class="bt-sub">
+        <span>${owner ? `<b style="color:${owner.color}">${owner.avatar} ${escapeHtml(owner.name)}</b>` : 'Unowned'}</span>
+        <span>${escapeHtml(statusText)}</span>
+      </div>
+    `;
+    tip.classList.remove('hidden');
+  }
+
+  hideTooltip() {
+    const tip = this.centerEl?.querySelector('#boardTooltip');
+    if (tip) tip.classList.add('hidden');
+  }
+
   render(state, localPlayerId, isHostOrLocal) {
     if (!state) return;
     if (!this.built) this.buildSkeleton();
+    this.lastState = state;
 
     // Update each tile's ownership, upgrades, badges, and player tokens
     const tokensBySpace = new Map();
@@ -151,30 +213,49 @@ export class BoardRenderer {
 
     for (const space of BOARD_SPACES) {
       const tile = this.tileEls.get(space.id);
+      const tokEl = tile.querySelector(`[data-tokens="${space.id}"]`);
+
+      tile.classList.toggle('is-current-pos', activeDrawPos === space.id);
+
+      // Tokens always update smoothly (even during hop animation)
+      const playersHere = tokensBySpace.get(space.id) || [];
+      tokEl.innerHTML = playersHere
+        .map(({ player: p, hopping }) => {
+          const isTurn = curr && p.id === curr.id;
+          return `<span class="player-token ${isTurn ? 'active-token' : ''} ${hopping ? 'token-hopping' : ''}" style="background:${p.color}" title="${escapeHtml(p.name)}">${p.avatar}</span>`;
+        })
+        .join('');
+
+      // Spoiler-free: skip post-roll ownership/badge/status updates while dice/hop is animating
+      if (this.isAnimating) continue;
+
       const prop = state.properties[space.id];
       const ownerBar = tile.querySelector(`[data-owner="${space.id}"]`);
       const upgEl = tile.querySelector(`[data-upgrades="${space.id}"]`);
       const badgeEl = tile.querySelector(`[data-badge="${space.id}"]`);
-      const tokEl = tile.querySelector(`[data-tokens="${space.id}"]`);
 
       tile.classList.toggle('is-mortgaged', !!prop?.mortgaged);
       tile.classList.toggle('is-frozen', (prop?.frozenTurns || 0) > 0);
-      tile.classList.toggle('is-current-pos', activeDrawPos === space.id);
 
       if (prop && prop.ownerId) {
         const owner = state.players.find((p) => p.id === prop.ownerId);
-        ownerBar.style.background = owner ? owner.color : 'transparent';
+        const ownerColor = owner ? owner.color : '#64748b';
+        tile.classList.add('is-owned');
+        tile.style.setProperty('--owner-color', ownerColor);
+        ownerBar.style.background = ownerColor;
         ownerBar.style.opacity = '1';
       } else {
+        tile.classList.remove('is-owned');
+        tile.style.removeProperty('--owner-color');
         ownerBar.style.background = 'transparent';
         ownerBar.style.opacity = '0';
       }
 
-      // Upgrades
+      // Upgrades (crisp 3D-style pips & Mega-HQ badge)
       if (prop && prop.level > 0) {
         upgEl.innerHTML = prop.level === 5
           ? `<span class="hq-badge" title="Mega-HQ">🏢</span>`
-          : '★'.repeat(prop.level);
+          : Array.from({ length: prop.level }, () => `<span class="upg-pip"></span>`).join('');
       } else {
         upgEl.innerHTML = '';
       }
@@ -190,15 +271,11 @@ export class BoardRenderer {
         badgeEl.textContent = '';
         badgeEl.className = 'tile-status-badge';
       }
+    }
 
-      // Tokens
-      const playersHere = tokensBySpace.get(space.id) || [];
-      tokEl.innerHTML = playersHere
-        .map(({ player: p, hopping }) => {
-          const isTurn = curr && p.id === curr.id;
-          return `<span class="player-token ${isTurn ? 'active-token' : ''} ${hopping ? 'token-hopping' : ''}" style="background:${p.color}" title="${p.name}">${p.avatar}</span>`;
-        })
-        .join('');
+    if (this.isAnimating) {
+      this.hideTooltip();
+      return;
     }
 
     this.renderTicker(state);
@@ -248,17 +325,21 @@ export class BoardRenderer {
         const sp = BOARD_SPACES[state.pendingAction.spaceId];
         const canAfford = curr.cash >= sp.price;
         buttonsHtml = `
-          <button class="btn btn-primary btn-sm" data-act="BUY_PROPERTY" ${canAfford ? '' : 'disabled'}>Buy ${sp.name} ($${sp.price.toLocaleString()})</button>
+          <button class="btn btn-primary btn-sm" data-act="BUY_PROPERTY" ${canAfford ? '' : 'disabled'}>Buy ${escapeHtml(sp.name)} ($${sp.price.toLocaleString()})</button>
           <button class="btn btn-ghost btn-sm" data-act="DECLINE_PROPERTY">${state.settings.auctionsEnabled ? 'Auction' : 'Pass'}</button>
         `;
+      } else if (pType === 'PAY_RENT') {
+        buttonsHtml = `<span class="turn-hint">💸 ${escapeHtml(curr.name)} owes $${state.pendingAction.rent.toLocaleString()} rent at ${escapeHtml(space.name)}...</span>`;
+      } else if (pType === 'OWN_UPGRADE_PROMPT') {
+        buttonsHtml = `<span class="turn-hint">🏗️ Checking upgrade for ${escapeHtml(space.name)}...</span>`;
       } else if (pType === 'DEBT_RESOLUTION' && canControl) {
         const owed = state.pendingAction.amountOwed;
         const canPay = curr.cash >= owed;
         buttonsHtml = `
-          <button class="btn btn-danger btn-sm" data-act="RESOLVE_DEBT">${canPay ? `Pay $${owed.toLocaleString()}` : 'Declare Bankruptcy / Check Assets'}</button>
+          <button class="btn btn-danger btn-sm" data-act="RESOLVE_DEBT">${canPay ? `Pay $${owed.toLocaleString()}` : `Short $${(owed - curr.cash).toLocaleString()} · Check Bankruptcy`}</button>
         `;
       } else {
-        buttonsHtml = `<span class="turn-hint">Resolving ${space.name}...</span>`;
+        buttonsHtml = `<span class="turn-hint">Resolving ${escapeHtml(space.name)}...</span>`;
       }
     } else if (state.phase === 'PRE_ROLL') {
       if (canControl) {
@@ -395,7 +476,12 @@ export class BoardRenderer {
         hop += 1;
         const nextPos = (oldPos + hop) % BOARD_SIZE;
         this.visualPosOverrides.set(playerId, { pos: nextPos, hopping: true });
-        soundFX.hop();
+        if (nextPos === 0 && rollEv.passedGo) {
+          soundFX.goBonus();
+          this.spawnGoPop(hop < steps ? '+$2,000 GO!' : '+$3,000 GO!');
+        } else {
+          soundFX.hop();
+        }
         this.render(state, localPlayerId, true);
 
         if (hop < steps) {
@@ -405,12 +491,29 @@ export class BoardRenderer {
             if (token !== this.animToken) return;
             this.visualPosOverrides.clear();
             this.isAnimating = false;
+            const landedTile = this.tileEls.get(nextPos);
+            if (landedTile) {
+              landedTile.classList.remove('tile-landed');
+              void landedTile.offsetWidth;
+              landedTile.classList.add('tile-landed');
+              setTimeout(() => landedTile.classList.remove('tile-landed'), 950);
+            }
             onComplete?.();
           }, 110);
         }
       };
       doHop();
     }, tumbleMs + holdMs);
+  }
+
+  spawnGoPop(label) {
+    const goTile = this.tileEls.get(0);
+    if (!goTile) return;
+    const pop = document.createElement('span');
+    pop.className = 'go-pop';
+    pop.textContent = label;
+    goTile.appendChild(pop);
+    setTimeout(() => pop.remove(), 1100);
   }
 }
 

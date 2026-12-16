@@ -10,6 +10,7 @@ export class AIBotController {
     this.onActionCallback = onActionCallback;
     this.timer = null;
     this.upgradedTurnKey = null;
+    this.stockTurnKey = null;
   }
 
   cancel() {
@@ -19,45 +20,57 @@ export class AIBotController {
     }
   }
 
+  makeSnap(state) {
+    return {
+      gameId: state.gameId,
+      turnSeq: state.turnSeq,
+      actionSeq: state.actionSeq || 0,
+    };
+  }
+
   scheduleNext() {
     this.cancel();
     const state = this.engine.state;
     if (!state || state.phase === 'GAME_OVER') return;
 
-    // Handle pending trade offered TO a bot
+    // Handle pending trade offered TO an active bot
     if (state.pendingTrade) {
       const target = this.engine.getPlayer(state.pendingTrade.toId);
-      if (target?.isBot) {
-        const snap = { gameId: state.gameId, turnSeq: state.turnSeq };
-        this.timer = setTimeout(() => this.respondToTrade(target, snap), 750);
+      if (target?.isBot && !target.bankrupt) {
+        const snap = this.makeSnap(state);
+        this.timer = setTimeout(() => this.respondToTrade(target.id, snap), 750);
         return;
       }
     }
 
-    // Handle auction if any bot hasn't passed yet
+    // Handle auction if any active bot hasn't passed yet
     if (state.pendingAction?.type === 'AUCTION') {
       const auc = state.pendingAction;
       const bot = state.players.find(
         (p) => p.isBot && !p.bankrupt && !auc.passedIds.includes(p.id) && auc.highestBidderId !== p.id
       );
       if (bot) {
-        const snap = { gameId: state.gameId, turnSeq: state.turnSeq };
-        this.timer = setTimeout(() => this.handleAuction(bot, snap), 650);
+        const snap = this.makeSnap(state);
+        this.timer = setTimeout(() => this.handleAuction(bot.id, snap), 650);
         return;
       }
     }
 
     const curr = this.engine.getCurrentPlayer();
     const actor = state.pendingAction?.playerId ? this.engine.getPlayer(state.pendingAction.playerId) : curr;
-    if (!actor || !actor.isBot) return;
+    if (!actor || !actor.isBot || actor.bankrupt) return;
 
-    const snap = { gameId: state.gameId, turnSeq: state.turnSeq };
-    this.timer = setTimeout(() => this.stepBot(actor, snap), 700);
+    const snap = this.makeSnap(state);
+    this.timer = setTimeout(() => this.stepBot(actor.id, snap), 700);
   }
 
-  isValidSnap(snap) {
+  isValidSnap(snap, expectedBotId) {
     const s = this.engine.state;
-    return s && s.gameId === snap.gameId && s.turnSeq === snap.turnSeq && s.phase !== 'GAME_OVER';
+    if (!s || s.gameId !== snap.gameId || s.turnSeq !== snap.turnSeq || (s.actionSeq || 0) !== snap.actionSeq || s.phase === 'GAME_OVER') {
+      return false;
+    }
+    const liveBot = this.engine.getPlayer(expectedBotId);
+    return !!(liveBot && liveBot.isBot && !liveBot.bankrupt);
   }
 
   runAction(actorId, action) {
@@ -66,13 +79,26 @@ export class AIBotController {
     return res;
   }
 
-  stepBot(bot, snap) {
-    if (!this.isValidSnap(snap)) return;
+  stepBot(botId, snap) {
+    if (!this.isValidSnap(snap, botId)) return;
+    const bot = this.engine.getPlayer(botId);
     const state = this.engine.state;
     const pending = state.pendingAction;
 
     // 1. Handle pending actions first
     if (pending) {
+      if (pending.type === 'PAY_RENT') {
+        if (pending.canUseShield && (pending.rent >= 400 || bot.cash < pending.rent + 600)) {
+          this.runAction(bot.id, { type: 'USE_RENT_SHIELD' });
+        } else {
+          this.runAction(bot.id, { type: 'PAY_RENT' });
+        }
+        return;
+      }
+      if (pending.type === 'OWN_UPGRADE_PROMPT') {
+        this.runAction(bot.id, { type: 'OWN_UPGRADE_SKIP' });
+        return;
+      }
       if (pending.type === 'BUY_OR_PASS') {
         const space = BOARD_SPACES[pending.spaceId];
         const keepBuffer = state.round < 3 ? 400 : 800;
@@ -138,8 +164,9 @@ export class AIBotController {
         return;
       }
 
-      // Occasionally invest in stocks (max once per turn check: keep >$2200 cash)
-      if (bot.cash > 2800 && Math.random() < 0.55) {
+      // Occasionally invest in stocks (max 1 share per turn; keep >$1800 cash)
+      if (this.stockTurnKey !== turnKey && bot.cash > 2800 && Math.random() < 0.55) {
+        this.stockTurnKey = turnKey;
         const affordable = Object.values(state.stocks).filter((st) => st.price <= bot.cash - 1800);
         if (affordable.length > 0) {
           const pick = affordable[Math.floor(Math.random() * affordable.length)];
@@ -239,8 +266,9 @@ export class AIBotController {
     this.runAction(bot.id, { type: 'RESOLVE_DEBT' });
   }
 
-  handleAuction(bot, snap) {
-    if (!this.isValidSnap(snap)) return;
+  handleAuction(botId, snap) {
+    if (!this.isValidSnap(snap, botId)) return;
+    const bot = this.engine.getPlayer(botId);
     const auc = this.engine.state.pendingAction;
     if (!auc || auc.type !== 'AUCTION') return;
     const space = BOARD_SPACES[auc.spaceId];
@@ -253,8 +281,9 @@ export class AIBotController {
     }
   }
 
-  respondToTrade(bot, snap) {
-    if (!this.isValidSnap(snap)) return;
+  respondToTrade(botId, snap) {
+    if (!this.isValidSnap(snap, botId)) return;
+    const bot = this.engine.getPlayer(botId);
     const tr = this.engine.state.pendingTrade;
     if (!tr || tr.toId !== bot.id) return;
 

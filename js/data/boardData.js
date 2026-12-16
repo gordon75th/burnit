@@ -96,7 +96,7 @@ export const POWERUP_CARDS = {
     name: 'Rent Shield',
     icon: '🛡️',
     color: '#2563eb',
-    description: 'Automatically blocks the next rent payment you owe to any rival!',
+    description: 'Block any rival rent payment you owe when the Rent Due popup appears!',
     timing: 'PASSIVE_AUTO',
   },
   TAX_HAVEN: {

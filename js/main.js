@@ -1,4 +1,4 @@
-import { LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js';
+import { BOARD_SPACES, LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js';
 import { getFallbackLogoSvg } from './data/brandLogos.js';
 import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js';
 import { AIBotController } from './engine/aiBot.js';
@@ -20,6 +20,7 @@ const stateUI = {
   localPlayerId: null, // null in LOCAL pass-and-play; player.id in ONLINE
   zoomed: false,
   lastAnimatedRollId: 0,
+  lastShownRentEventId: 0,
   roster: [
     { id: 'p1', name: 'Alex', color: PLAYER_COLORS[0].hex, avatar: PLAYER_AVATARS[0], isBot: false, peerUuid: null },
     { id: 'p2', name: 'Mia', color: PLAYER_COLORS[1].hex, avatar: PLAYER_AVATARS[1], isBot: true, peerUuid: null },
@@ -124,6 +125,7 @@ const net = new MultiplayerManager({
     stateUI.localPlayerId = me ? me.id : null;
     if (firstEnter) {
       stateUI.lastAnimatedRollId = remoteState.lastRollEvent?.id || 0;
+      stateUI.lastShownRentEventId = remoteState.lastRentEvent?.id || 0;
       enterGameScreen();
     }
     handleStatePresentation(false);
@@ -199,17 +201,33 @@ function handleStatePresentation(isHostOrLocal) {
     const roller = s.players.find((p) => p.id === rollEv.playerId);
     minigameRenderer.closeAll();
     updateTopPills(s);
-    hudRenderer.render(s, stateUI.localPlayerId);
+    // Keep HUD & center log spoiler-free until the dice & token hop animation completes
     boardRenderer.playDiceAndHopAnimation(rollEv, s, stateUI.localPlayerId, !!roller?.isBot, () => {
       renderAll();
+      checkRentCelebration(engine.state);
       if (isHostOrLocal) aiBot.scheduleNext();
     });
     return;
   }
 
   renderAll();
+  checkRentCelebration(s);
   if (isHostOrLocal && !boardRenderer.isAnimating) {
     aiBot.scheduleNext();
+  }
+}
+
+function checkRentCelebration(s) {
+  const ev = s?.lastRentEvent;
+  if (!ev || ev.id === stateUI.lastShownRentEventId) return;
+  stateUI.lastShownRentEventId = ev.id;
+  if (ev.shielded) return;
+  const owner = s.players.find((p) => p.id === ev.ownerId);
+  const payer = s.players.find((p) => p.id === ev.payerId);
+  if (owner && !owner.isBot && (!stateUI.localPlayerId || owner.id === stateUI.localPlayerId) && payer?.isBot) {
+    soundFX.rentCollected();
+    const spName = BOARD_SPACES[ev.spaceId]?.name || 'your company';
+    showToast(`💰 ${payer.name} paid you $${ev.amount.toLocaleString()} rent at ${spName}!`, 'celebrate');
   }
 }
 
@@ -254,11 +272,15 @@ function initLobby() {
   $('#addPlayerBtn').onclick = () => {
     if (stateUI.roster.length >= 6) return;
     const idx = stateUI.roster.length;
+    const usedColors = new Set(stateUI.roster.map((r) => r.color));
+    const nextColor = PLAYER_COLORS.find((c) => !usedColors.has(c.hex))?.hex || PLAYER_COLORS[idx % PLAYER_COLORS.length].hex;
+    const usedAvatars = new Set(stateUI.roster.map((r) => r.avatar));
+    const nextAvatar = PLAYER_AVATARS.find((a) => !usedAvatars.has(a)) || PLAYER_AVATARS[idx % PLAYER_AVATARS.length];
     stateUI.roster.push({
-      id: `p${idx + 1}`,
+      id: `p${Date.now()}_${idx + 1}`,
       name: `Player ${idx + 1}`,
-      color: PLAYER_COLORS[idx % PLAYER_COLORS.length].hex,
-      avatar: PLAYER_AVATARS[idx % PLAYER_AVATARS.length],
+      color: nextColor,
+      avatar: nextAvatar,
       isBot: true,
       peerUuid: null,
     });
@@ -280,15 +302,27 @@ function initLobby() {
     try {
       const raw = localStorage.getItem(SAVE_STORAGE_KEY);
       if (!raw) return;
+      aiBot.cancel();
+      boardRenderer.cancelAnimations();
+      minigameRenderer.closeAll();
+      hudRenderer.closeModal();
+      hudRenderer.resetTracking();
       engine.state = JSON.parse(raw);
       stateUI.localPlayerId = null;
       stateUI.lastAnimatedRollId = engine.state.lastRollEvent?.id || 0;
+      stateUI.lastShownRentEventId = engine.state.lastRentEvent?.id || 0;
       enterGameScreen();
       renderAll();
       aiBot.scheduleNext();
     } catch {
       showToast('Could not load saved game.');
     }
+  };
+
+  $('#discardSaveBtn').onclick = () => {
+    localStorage.removeItem(SAVE_STORAGE_KEY);
+    checkSavedGame();
+    showToast('Saved game discarded.');
   };
 
   $('#joinRoomBtn').onclick = () => {
@@ -337,6 +371,8 @@ function switchLobbyMode(mode) {
 
   if (mode === 'LOCAL') {
     net.destroy();
+    for (const r of stateUI.roster) r.peerUuid = null;
+    renderRoster();
     $('#hostConfigPane').classList.remove('hidden');
     $('#onlineHostBox').classList.add('hidden');
     $('#joinOnlinePane').classList.add('hidden');
@@ -391,17 +427,21 @@ function renderPresets() {
 function renderRoster() {
   const list = $('#rosterList');
   list.innerHTML = stateUI.roster
-    .map((p, idx) => `
+    .map((p, idx) => {
+      const canDelete = stateUI.roster.length > 2 && !(stateUI.lobbyMode === 'CREATE_ONLINE' && idx === 0);
+      return `
       <div class="roster-row">
         <button type="button" class="avatar-btn" style="background:${p.color}" data-av="${idx}" title="Cycle Avatar">${p.avatar}</button>
+        <button type="button" class="color-swatch-btn" style="background:${p.color}" data-color="${idx}" title="Cycle Color"></button>
         <input type="text" class="roster-name-input" value="${escapeHtml(p.name)}" maxlength="16" data-rname="${idx}">
         <select class="select-sm" data-rtype="${idx}" ${stateUI.lobbyMode === 'CREATE_ONLINE' && idx === 0 ? 'disabled' : ''}>
           <option value="HUMAN" ${!p.isBot ? 'selected' : ''}>Human</option>
           <option value="BOT" ${p.isBot ? 'selected' : ''}>AI Bot</option>
         </select>
-        ${stateUI.roster.length > 2 && idx > 1 ? `<button type="button" class="btn btn-ghost btn-xs" data-rdel="${idx}">✕</button>` : '<span></span>'}
+        ${canDelete ? `<button type="button" class="btn btn-ghost btn-xs" data-rdel="${idx}" title="Remove Player">✕</button>` : '<span class="del-spacer"></span>'}
       </div>
-    `)
+    `;
+    })
     .join('');
 
   list.querySelectorAll('[data-av]').forEach((b) => {
@@ -409,6 +449,16 @@ function renderRoster() {
       const i = Number(b.dataset.av);
       const next = (PLAYER_AVATARS.indexOf(stateUI.roster[i].avatar) + 1) % PLAYER_AVATARS.length;
       stateUI.roster[i].avatar = PLAYER_AVATARS[next];
+      renderRoster();
+      broadcastLobbyState();
+    };
+  });
+  list.querySelectorAll('[data-color]').forEach((b) => {
+    b.onclick = () => {
+      const i = Number(b.dataset.color);
+      const curIdx = PLAYER_COLORS.findIndex((c) => c.hex === stateUI.roster[i].color);
+      const next = PLAYER_COLORS[(curIdx + 1) % PLAYER_COLORS.length];
+      stateUI.roster[i].color = next.hex;
       renderRoster();
       broadcastLobbyState();
     };
@@ -445,13 +495,19 @@ function broadcastLobbyState() {
 
 function startNewMatch() {
   soundFX.unlock();
+  aiBot.cancel();
+  boardRenderer.cancelAnimations();
+  minigameRenderer.closeAll();
+  hudRenderer.closeModal();
+  hudRenderer.resetTracking();
+
   const playersCfg = stateUI.roster.map((r, i) => ({
     id: `p${i + 1}`,
-    name: r.name || `Player ${i + 1}`,
+    name: (r.name || '').trim() || `Player ${i + 1}`,
     color: r.color,
     avatar: r.avatar,
-    isBot: r.isBot,
-    peerId: r.peerUuid || null,
+    isBot: !!r.isBot,
+    peerId: stateUI.lobbyMode === 'CREATE_ONLINE' ? (r.peerUuid || null) : null,
   }));
 
   engine.state = GameEngine.createNewGame({
@@ -466,9 +522,13 @@ function startNewMatch() {
     net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
   } else {
     stateUI.localPlayerId = null;
+    try {
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(engine.state));
+    } catch {}
   }
 
   stateUI.lastAnimatedRollId = engine.state.lastRollEvent?.id || 0;
+  stateUI.lastShownRentEventId = engine.state.lastRentEvent?.id || 0;
   enterGameScreen();
   renderAll();
   aiBot.scheduleNext();
@@ -485,14 +545,36 @@ function returnToLobby() {
   boardRenderer.cancelAnimations();
   minigameRenderer.closeAll();
   hudRenderer.closeModal();
+  hudRenderer.resetTracking();
   $('#gameScreen').classList.add('hidden');
   $('#lobbyScreen').classList.remove('hidden');
   checkSavedGame();
 }
 
 function checkSavedGame() {
-  const hasSave = stateUI.lobbyMode === 'LOCAL' && !!localStorage.getItem(SAVE_STORAGE_KEY);
-  $('#resumeBanner').classList.toggle('hidden', !hasSave);
+  if (stateUI.lobbyMode !== 'LOCAL') {
+    $('#resumeBanner').classList.add('hidden');
+    return;
+  }
+  const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+  if (!raw) {
+    $('#resumeBanner').classList.add('hidden');
+    return;
+  }
+  try {
+    const saved = JSON.parse(raw);
+    if (!saved || !Array.isArray(saved.players) || saved.phase === 'GAME_OVER') {
+      localStorage.removeItem(SAVE_STORAGE_KEY);
+      $('#resumeBanner').classList.add('hidden');
+      return;
+    }
+    const names = saved.players.map((p) => p.name).join(', ');
+    $('#resumeSummary').textContent = `💾 Saved match: ${names} · Round ${saved.round || 1}`;
+    $('#resumeBanner').classList.remove('hidden');
+  } catch {
+    localStorage.removeItem(SAVE_STORAGE_KEY);
+    $('#resumeBanner').classList.add('hidden');
+  }
 }
 
 function applyTheme(theme) {
@@ -523,13 +605,13 @@ function showHelpModal() {
   $('#hudModalOverlay').querySelector('#closeHelpBtn').onclick = () => hudRenderer.closeModal();
 }
 
-function showToast(msg) {
+function showToast(msg, variant = '') {
   const stack = $('#toastStack');
   const el = document.createElement('div');
-  el.className = 'toast';
+  el.className = variant ? `toast ${variant}` : 'toast';
   el.textContent = msg;
   stack.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), variant === 'celebrate' ? 3800 : 3200);
 }
 
 initLobby();
