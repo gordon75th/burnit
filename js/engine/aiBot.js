@@ -1,4 +1,5 @@
-import { BOARD_SPACES } from '../data/boardData.js?v=4';
+import { BOARD_SPACES } from '../data/boardData.js?v=5';
+import { scoreBlackjackHand } from './minigames.js?v=5';
 
 /**
  * Smart AI Bot controller — executes bot turns smoothly with human-readable delays
@@ -144,7 +145,9 @@ export class AIBotController {
     if (state.phase === 'POST_ROLL') {
       const turnKey = `${state.gameId}:${state.turnSeq}`;
       if (this.upgradedTurnKey !== turnKey) {
-        const upgradeTarget = BOARD_SPACES.find((s) => this.engine.canUpgradeProperty(bot.id, s.id) && bot.cash - s.upgradeCost >= 1500);
+        const upgradeTarget = BOARD_SPACES.find(
+          (s) => this.engine.canUpgradeProperty(bot.id, s.id) && bot.cash - this.engine.getUpgradeCost(s) >= 1500
+        );
         if (upgradeTarget) {
           this.upgradedTurnKey = turnKey;
           this.runAction(bot.id, { type: 'UPGRADE_PROPERTY', spaceId: upgradeTarget.id });
@@ -152,7 +155,7 @@ export class AIBotController {
         }
       }
 
-      // Use Insider Pump / Short Attack if holding one
+      // Use Power-Up cards
       if (bot.cards.includes('INSIDER_PUMP')) {
         const bestSec = Object.entries(bot.stocks).sort((a, b) => b[1] - a[1])[0]?.[0] || 'TECH';
         this.runAction(bot.id, { type: 'USE_POWERUP', cardId: 'INSIDER_PUMP', sector: bestSec });
@@ -162,6 +165,31 @@ export class AIBotController {
         const worstSec = Object.keys(state.stocks).find((c) => (bot.stocks[c] || 0) === 0) || 'MRKT';
         this.runAction(bot.id, { type: 'USE_POWERUP', cardId: 'SHORT_ATTACK', sector: worstSec });
         return;
+      }
+      if (bot.cards.includes('SURGE_PRICING')) {
+        const owned = BOARD_SPACES
+          .filter((s) => s.type === 'COMPANY' && state.properties[s.id]?.ownerId === bot.id && !state.properties[s.id]?.mortgaged)
+          .sort((a, b) => this.engine.calculateRent(b.id) - this.engine.calculateRent(a.id));
+        if (owned.length > 0) {
+          this.runAction(bot.id, { type: 'USE_POWERUP', cardId: 'SURGE_PRICING', spaceId: owned[0].id });
+          return;
+        }
+      }
+      if (bot.cards.includes('ANTITRUST_SPLIT')) {
+        const targets = BOARD_SPACES
+          .filter((s) => s.type === 'COMPANY' && state.properties[s.id]?.ownerId && state.properties[s.id].ownerId !== bot.id && state.properties[s.id].level > 0)
+          .sort((a, b) => state.properties[b.id].level - state.properties[a.id].level);
+        if (targets.length > 0) {
+          this.runAction(bot.id, { type: 'USE_POWERUP', cardId: 'ANTITRUST_SPLIT', spaceId: targets[0].id });
+          return;
+        }
+      }
+      if (bot.cards.includes('SPECIAL_DIVIDEND')) {
+        const bestSec = Object.entries(bot.stocks || {}).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1])[0]?.[0];
+        if (bestSec) {
+          this.runAction(bot.id, { type: 'USE_POWERUP', cardId: 'SPECIAL_DIVIDEND', sector: bestSec });
+          return;
+        }
       }
 
       // Occasionally invest in stocks (max 1 share per turn; keep >$1800 cash)
@@ -189,10 +217,27 @@ export class AIBotController {
 
     switch (pending.minigame) {
       case 'CASINO': {
+        if (pending.blackjack && !pending.blackjack.done) {
+          const sc = scoreBlackjackHand(pending.blackjack.playerCards);
+          if (sc.total >= 17) {
+            this.runAction(bot.id, { type: 'CASINO_BJ_STAND' });
+          } else {
+            this.runAction(bot.id, { type: 'CASINO_BJ_HIT' });
+          }
+          break;
+        }
         if (pending.played || bot.cash < 700) {
           this.runAction(bot.id, { type: 'CASINO_FINISH', walkedAway: true });
         } else {
-          this.runAction(bot.id, { type: 'CASINO_SLOTS', bet: Math.min(400, bot.cash) });
+          const r = Math.random();
+          const bet = Math.min(400, bot.cash);
+          if (r < 0.5) {
+            this.runAction(bot.id, { type: 'CASINO_SLOTS', bet });
+          } else if (r < 0.75) {
+            this.runAction(bot.id, { type: 'CASINO_PLINKO', bet });
+          } else {
+            this.runAction(bot.id, { type: 'CASINO_BJ_START', bet });
+          }
         }
         break;
       }
@@ -294,6 +339,8 @@ export class AIBotController {
     for (const sid of tr.wantProps) wantVal += BOARD_SPACES[sid]?.price || 0;
     for (const [sec, cnt] of Object.entries(tr.giveStocks)) giveVal += (this.engine.state.stocks[sec]?.price || 0) * cnt;
     for (const [sec, cnt] of Object.entries(tr.wantStocks)) wantVal += (this.engine.state.stocks[sec]?.price || 0) * cnt;
+    giveVal += (tr.giveCards?.length || 0) * 700;
+    wantVal += (tr.wantCards?.length || 0) * 700;
 
     const accept = giveVal >= wantVal * 0.95 && bot.cash >= tr.wantCash;
     this.runAction(bot.id, { type: 'TRADE_RESPOND', accept });

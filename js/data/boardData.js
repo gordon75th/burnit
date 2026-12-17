@@ -5,6 +5,32 @@
 
 export const BOARD_SIZE = 48;
 
+export const TIMER_PRESETS = {
+  off: { id: 'off', name: 'Off', multiplier: 0 },
+  fast: { id: 'fast', name: 'Fast', multiplier: 0.65 },
+  normal: { id: 'normal', name: 'Normal', multiplier: 1.0 },
+  relaxed: { id: 'relaxed', name: 'Relaxed', multiplier: 1.5 },
+};
+
+export const ACTION_TIMER_BASE_MS = {
+  PRE_ROLL: 20000,
+  BUY_OR_PASS: 25000,
+  AUCTION: 15000,
+  PAY_RENT: 25000,
+  OWN_UPGRADE_PROMPT: 25000,
+  NEWS_CARD: 25000,
+  MINIGAME: 30000,
+  CASINO_SIDE_BET: 10000,
+  POST_ROLL: 20000,
+  DEBT_RESOLUTION: 30000,
+  TRADE: 25000,
+  AFK_GRACE: 3000,
+};
+
+export const MAX_LOAN_DEBT = 5000;
+export const LOAN_INCREMENT = 1000;
+export const LOAN_GO_INTEREST_RATE = 0.10;
+
 export const LOBBY_PRESETS = {
   party20: {
     id: 'party20',
@@ -106,6 +132,38 @@ export const POWERUP_CARDS = {
     color: '#0d9488',
     description: 'Get out of Jail free OR skip any Tax Audit fine completely!',
     timing: 'PASSIVE_OR_JAIL',
+  },
+  PRIVATE_JET: {
+    id: 'PRIVATE_JET',
+    name: 'Private Jet',
+    icon: '✈️',
+    color: '#0284c7',
+    description: 'Use before rolling (or in Jail) to fly directly to any board space!',
+    timing: 'PRE_ROLL',
+  },
+  SURGE_PRICING: {
+    id: 'SURGE_PRICING',
+    name: 'Surge Pricing',
+    icon: '⚡',
+    color: '#f59e0b',
+    description: 'Pick one of your unmortgaged companies to charge 2× rent for 3 rounds!',
+    timing: 'ANYTIME_OWN_TURN',
+  },
+  ANTITRUST_SPLIT: {
+    id: 'ANTITRUST_SPLIT',
+    name: 'Antitrust Split',
+    icon: '🔨',
+    color: '#e11d48',
+    description: 'Downgrade a rival upgraded company by 1 Branch/Mega-HQ and dip its sector -12%!',
+    timing: 'ANYTIME_OWN_TURN',
+  },
+  SPECIAL_DIVIDEND: {
+    id: 'SPECIAL_DIVIDEND',
+    name: 'Special Dividend',
+    icon: '💎',
+    color: '#059669',
+    description: 'Pick a sector you own shares in to collect $350 per share immediately!',
+    timing: 'ANYTIME_OWN_TURN',
   },
 };
 
@@ -398,6 +456,30 @@ export const BREAKING_NEWS_CARDS = [
     title: 'Activist Investor Backer',
     text: 'A hedge fund backs your next move! Gain a Hostile Takeover card!',
     grantCard: 'HOSTILE_TAKEOVER',
+  },
+  {
+    id: 'private_jet_perk',
+    title: 'Executive Charter Upgrade',
+    text: 'Your company leased a Gulfstream! Gain a Private Jet Power-Up card!',
+    grantCard: 'PRIVATE_JET',
+  },
+  {
+    id: 'surge_algo',
+    title: 'Dynamic Pricing Patent',
+    text: 'Your pricing AI went live! Gain a Surge Pricing Power-Up card!',
+    grantCard: 'SURGE_PRICING',
+  },
+  {
+    id: 'antitrust_hearing',
+    title: 'Senate Antitrust Subpoena',
+    text: 'You received leverage over rival monopolies! Gain an Antitrust Split card!',
+    grantCard: 'ANTITRUST_SPLIT',
+  },
+  {
+    id: 'board_dividend',
+    title: 'Shareholder Windfall Resolution',
+    text: 'Board approved an early payout option! Gain a Special Dividend card!',
+    grantCard: 'SPECIAL_DIVIDEND',
   },
 ];
 

@@ -1,6 +1,7 @@
-import { BOARD_SIZE, BOARD_SPACES, SECTORS, getGridPosition } from '../data/boardData.js?v=4';
-import { getSpaceSvg } from '../data/brandLogos.js?v=4';
-import { soundFX } from '../utils/audio.js?v=4';
+import { BOARD_SIZE, BOARD_SPACES, SECTORS, getGridPosition } from '../data/boardData.js?v=5';
+import { getSpaceSvg } from '../data/brandLogos.js?v=5';
+import { GLOBAL_EVENTS } from '../engine/worldEvents.js?v=5';
+import { soundFX } from '../utils/audio.js?v=5';
 
 const PIP_LAYOUTS = {
   1: [4],
@@ -59,6 +60,9 @@ export class BoardRenderer {
     this.isAnimating = false;
     this.visualPosOverrides = new Map();
     this.lastState = null;
+    this.lastLocalId = null;
+    this.lastIsHost = true;
+    this.lastTimerInfo = null;
   }
 
   cancelAnimations() {
@@ -127,6 +131,7 @@ export class BoardRenderer {
     center.innerHTML = `
       <div class="board-watermark">MEGACORP</div>
       <div class="center-ticker-bar" id="centerTicker"></div>
+      <div class="center-event-banner hidden" id="centerEventBanner"></div>
       <div class="center-log-box" id="centerLogBox"></div>
       <div class="center-controls" id="centerControls"></div>
       <div class="board-tooltip hidden" id="boardTooltip"></div>
@@ -165,12 +170,13 @@ export class BoardRenderer {
       : `$${(space.rents?.[0] || 0).toLocaleString()} base`;
 
     const levelNames = ['Base', '1 Branch', '2 Branches', '3 Branches', '4 Branches', 'Mega-HQ'];
+    const surgeNote = (prop.surgeTurns || 0) > 0 ? ` · ⚡2× (${prop.surgeTurns}r)` : '';
     const statusText = prop.mortgaged
       ? 'Mortgaged'
       : prop.frozenTurns > 0
         ? `DDoS Frozen (${prop.frozenTurns}r)`
         : owner
-          ? `${levelNames[prop.level] || 'Base'} · Rent ${liveRent}`
+          ? `${levelNames[prop.level] || 'Base'} · Rent ${liveRent}${surgeNote}`
           : `Price $${space.price.toLocaleString()} · ${liveRent}`;
 
     tip.innerHTML = `
@@ -196,6 +202,8 @@ export class BoardRenderer {
     if (!state) return;
     if (!this.built) this.buildSkeleton();
     this.lastState = state;
+    this.lastLocalId = localPlayerId;
+    this.lastIsHost = !!isHostOrLocal;
 
     // Update each tile's ownership, upgrades, badges, and player tokens
     const tokensBySpace = new Map();
@@ -260,13 +268,16 @@ export class BoardRenderer {
         upgEl.innerHTML = '';
       }
 
-      // Status badges (Mortgaged / Frozen)
+      // Status badges (Mortgaged / Frozen / Surge)
       if (prop?.mortgaged) {
         badgeEl.textContent = 'MORT';
         badgeEl.className = 'tile-status-badge show mort';
       } else if (prop?.frozenTurns > 0) {
         badgeEl.textContent = '❄️DDoS';
         badgeEl.className = 'tile-status-badge show frozen';
+      } else if ((prop?.surgeTurns || 0) > 0) {
+        badgeEl.textContent = '⚡2×';
+        badgeEl.className = 'tile-status-badge show surge';
       } else {
         badgeEl.textContent = '';
         badgeEl.className = 'tile-status-badge';
@@ -279,8 +290,28 @@ export class BoardRenderer {
     }
 
     this.renderTicker(state);
+    this.renderEventBanner(state);
     this.renderLog(state);
     this.renderControls(state, localPlayerId);
+  }
+
+  renderEventBanner(state) {
+    const el = this.centerEl?.querySelector('#centerEventBanner');
+    if (!el) return;
+    const active = state.activeEvent;
+    const ev = active ? GLOBAL_EVENTS[active.id] : null;
+    if (!ev) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    el.style.borderLeftColor = ev.color;
+    el.innerHTML = `
+      <span class="ceb-title">${ev.icon} <b>${escapeHtml(ev.name)}</b></span>
+      <span class="ceb-desc">${escapeHtml(ev.shortEffect)}</span>
+      <span class="ceb-turns">${active.turnsLeft}r left</span>
+    `;
   }
 
   renderTicker(state) {
@@ -370,7 +401,10 @@ export class BoardRenderer {
       }
     }
 
+    const timerHtml = this.buildCenterTimerHtml(state, localPlayerId);
+
     ctrl.innerHTML = `
+      ${timerHtml}
       <div class="turn-banner">
         <span class="turn-pill" style="background:${curr.color}">${curr.avatar} ${escapeHtml(curr.name)}</span>
         <span class="dice-pair" title="Last Roll: ${d1} + ${d2}">
@@ -380,6 +414,11 @@ export class BoardRenderer {
       </div>
       <div class="ctrl-actions">${buttonsHtml}</div>
     `;
+
+    this.bindCenterTimerActions(ctrl, state);
+    if (this.lastTimerInfo) {
+      this.updateTimerDisplay(this.lastTimerInfo);
+    }
 
     ctrl.querySelectorAll('[data-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -393,6 +432,67 @@ export class BoardRenderer {
         }
       });
     });
+  }
+
+  buildCenterTimerHtml(state, localPlayerId) {
+    const t = state.timer;
+    if (!t || !t.active || this.isAnimating) return '';
+
+    const actorId = localPlayerId || t.targetPlayerId || state.players[state.currentPlayerIndex]?.id;
+    const canToggle = actorId && this.engine.canPlayerToggleTimerPause(actorId);
+    const hostId = state.players[0]?.id;
+    const canForce = t.paused && this.lastIsHost && (!localPlayerId || localPlayerId === hostId) && t.pausedById !== actorId;
+
+    const secs = Math.max(0, Math.ceil((t.remainingMs || 0) / 1000));
+    const pct = Math.max(0, Math.min(100, Math.round(((t.remainingMs || 0) / Math.max(1, t.durationMs || 1)) * 100)));
+    const stateCls = t.paused ? 'is-paused' : secs <= 4 ? 'is-urgent' : secs <= 7 ? 'is-warn' : '';
+
+    return `
+      <div class="center-timer-wrap ${stateCls}" id="centerTimerWrap">
+        <div class="timer-top-row">
+          <span class="timer-lbl">
+            ${t.paused ? `⏸ Paused by ${escapeHtml(t.pausedByName || 'Player')}` : t.isAfkFast ? `💤 AFK Auto (${escapeHtml(t.label)})` : `⏱️ ${escapeHtml(t.label)}`}
+          </span>
+          <div class="timer-right">
+            <span class="timer-secs" id="centerTimerSecs">${secs}s</span>
+            ${canToggle ? `<button type="button" class="btn btn-ghost btn-2xs" id="centerPauseTimerBtn">${t.paused ? '▶ Resume' : '⏸ Pause Timer'}</button>` : ''}
+            ${canForce ? `<button type="button" class="btn btn-amber btn-2xs" id="centerForceResumeBtn">⚡ Force Resume</button>` : ''}
+          </div>
+        </div>
+        <div class="timer-track"><div class="timer-fill" id="centerTimerFill" style="width:${pct}%"></div></div>
+      </div>
+    `;
+  }
+
+  bindCenterTimerActions(ctrl, state) {
+    const pauseBtn = ctrl.querySelector('#centerPauseTimerBtn');
+    if (pauseBtn) {
+      pauseBtn.onclick = () => {
+        const actorId = this.lastLocalId || state.timer?.targetPlayerId || state.players[state.currentPlayerIndex]?.id;
+        this.handlers.onAction?.({ type: 'TIMER_TOGGLE_PAUSE' }, actorId);
+      };
+    }
+    const forceBtn = ctrl.querySelector('#centerForceResumeBtn');
+    if (forceBtn) {
+      forceBtn.onclick = () => {
+        this.handlers.onAction?.({ type: 'TIMER_FORCE_RESUME' }, state.players[0]?.id);
+      };
+    }
+  }
+
+  updateTimerDisplay(info) {
+    this.lastTimerInfo = info;
+    const wrap = this.centerEl?.querySelector('#centerTimerWrap');
+    if (!wrap || !info || !info.active) return;
+    const secsEl = wrap.querySelector('#centerTimerSecs');
+    const fillEl = wrap.querySelector('#centerTimerFill');
+    const secs = Math.max(0, Math.ceil(info.remainingMs / 1000));
+    const pct = Math.max(0, Math.min(100, (info.remainingMs / Math.max(1, info.durationMs)) * 100));
+    if (secsEl) secsEl.textContent = `${secs}s`;
+    if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+    wrap.classList.toggle('is-paused', !!info.paused);
+    wrap.classList.toggle('is-urgent', !info.paused && secs <= 4);
+    wrap.classList.toggle('is-warn', !info.paused && secs > 4 && secs <= 7);
   }
 
   playDiceAndHopAnimation(rollEv, state, localPlayerId, isBot, onComplete) {

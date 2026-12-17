@@ -111,3 +111,72 @@ export function pickBriefcaseOutcome(caseType) {
   const list = pools[caseType] || pools.SILVER;
   return list[Math.floor(Math.random() * list.length)];
 }
+
+// === BLACKJACK ===
+
+const BJ_RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const BJ_SUITS = ['♠', '♥', '♦', '♣'];
+
+export function drawBlackjackCard() {
+  const rank = BJ_RANKS[Math.floor(Math.random() * BJ_RANKS.length)];
+  const suit = BJ_SUITS[Math.floor(Math.random() * BJ_SUITS.length)];
+  const color = suit === '♥' || suit === '♦' ? 'red' : 'black';
+  return { rank, suit, color };
+}
+
+export function scoreBlackjackHand(cards) {
+  let total = 0;
+  let aces = 0;
+  for (const c of cards || []) {
+    if (c.rank === 'A') {
+      aces += 1;
+      total += 11;
+    } else if (c.rank === 'K' || c.rank === 'Q' || c.rank === 'J') {
+      total += 10;
+    } else {
+      total += Number(c.rank) || 0;
+    }
+  }
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces -= 1;
+  }
+  return {
+    total,
+    isSoft: aces > 0,
+    isBlackjack: (cards?.length || 0) === 2 && total === 21,
+    isBust: total > 21,
+  };
+}
+
+export function playDealerBlackjack(dealerCards) {
+  const hand = dealerCards.map((c) => ({ ...c }));
+  let score = scoreBlackjackHand(hand);
+  while (score.total < 17) {
+    hand.push(drawBlackjackCard());
+    score = scoreBlackjackHand(hand);
+  }
+  return { cards: hand, score };
+}
+
+// === PLINKO ===
+
+export const PLINKO_BUCKETS = [5, 2.5, 1.4, 0.6, 0.3, 0.6, 1.4, 2.5, 5];
+
+export function simulatePlinkoDrop(bet) {
+  const path = Array.from({ length: 8 }, () => (Math.random() < 0.5 ? 0 : 1));
+  const bucketIndex = path.reduce((acc, step) => acc + step, 0);
+  const multiplier = PLINKO_BUCKETS[bucketIndex] ?? 0.3;
+  const payout = Math.round(bet * multiplier);
+  const win = multiplier >= 1.0;
+  return {
+    path,
+    bucketIndex,
+    multiplier,
+    payout,
+    win,
+    label: win
+      ? `🎯 Landed in ${multiplier}× bucket! Won $${payout.toLocaleString()}!`
+      : `🎯 Landed in ${multiplier}× bucket ($${payout.toLocaleString()} returned).`,
+  };
+}

@@ -1,7 +1,8 @@
-import { BOARD_SPACES, POWERUP_CARDS, SECTORS } from '../data/boardData.js?v=4';
-import { getSpaceSvg } from '../data/brandLogos.js?v=4';
-import { getPlayerStockValue } from '../engine/stockMarket.js?v=4';
-import { escapeHtml } from './boardRenderer.js?v=4';
+import { BOARD_SPACES, LOAN_INCREMENT, MAX_LOAN_DEBT, POWERUP_CARDS, SECTORS } from '../data/boardData.js?v=5';
+import { getSpaceSvg } from '../data/brandLogos.js?v=5';
+import { getPlayerStockValue } from '../engine/stockMarket.js?v=5';
+import { TYCOON_MILESTONES } from '../engine/worldEvents.js?v=5';
+import { escapeHtml } from './boardRenderer.js?v=5';
 
 /**
  * Renders Side/Bottom HUD (Players, Stock Exchange w/ Sparklines, Portfolio & Power-Ups),
@@ -18,6 +19,8 @@ export class HudRenderer {
     this.lastCashByPlayer = new Map();
     this.lastGameId = null;
     this.openDeedSpaceId = null;
+    this.openIncomingTradeKey = null;
+    this.lastTimerInfo = null;
     this.bindTabs();
   }
 
@@ -25,6 +28,7 @@ export class HudRenderer {
     this.lastCashByPlayer.clear();
     this.lastGameId = null;
     this.openDeedSpaceId = null;
+    this.openIncomingTradeKey = null;
   }
 
   bindTabs() {
@@ -82,8 +86,15 @@ export class HudRenderer {
     if (state.pendingTrade) {
       const target = state.players.find((p) => p.id === state.pendingTrade.toId);
       if (target && !target.isBot && (!localPlayerId || target.id === localPlayerId)) {
-        this.showIncomingTradeModal(state, state.pendingTrade);
+        const tKey = `${state.turnSeq}_${state.pendingTrade.fromId}_${state.pendingTrade.toId}_${state.timer?.paused ? 1 : 0}`;
+        if (this.openIncomingTradeKey !== tKey || this.els.modalEl.classList.contains('hidden')) {
+          this.openIncomingTradeKey = tKey;
+          this.showIncomingTradeModal(state, state.pendingTrade);
+        }
       }
+    } else if (this.openIncomingTradeKey) {
+      this.openIncomingTradeKey = null;
+      this.closeModal();
     }
 
     if (state.phase === 'GAME_OVER') {
@@ -165,13 +176,18 @@ export class HudRenderer {
         const deltaHtml = delta
           ? `<span class="cash-delta-pop ${delta > 0 ? 'pos' : 'neg'}">${delta > 0 ? '+' : '-'}$${Math.abs(delta).toLocaleString()}</span>`
           : '';
+        const msIcons = (p.milestones || [])
+          .map((mid) => TYCOON_MILESTONES.find((m) => m.id === mid))
+          .filter(Boolean)
+          .map((m) => `<span title="${escapeHtml(m.name)}">${m.icon}</span>`)
+          .join('');
         return `
           <div class="player-card ${isTurn ? 'is-turn' : ''} ${p.bankrupt ? 'is-bankrupt' : ''} ${flashCls}" style="--pcolor:${p.color}">
             <div class="pc-top">
               <span class="pc-avatar" style="background:${p.color}">${p.avatar}</span>
               <div class="pc-meta">
-                <div class="pc-name">${leaderId === p.id ? '<span title="Net Worth Leader">👑</span>' : ''}${escapeHtml(p.name)} ${p.isBot ? '<span class="bot-tag">BOT</span>' : ''} ${p.inJail ? '<span class="jail-tag">JAIL</span>' : ''}</div>
-                <div class="pc-sub">${propCount} Companies · Stocks $${stockVal.toLocaleString()}</div>
+                <div class="pc-name">${leaderId === p.id ? '<span title="Net Worth Leader">👑</span>' : ''}${escapeHtml(p.name)} ${p.isBot ? '<span class="bot-tag">BOT</span>' : ''} ${p.isAfk ? '<span class="afk-tag">💤 AFK</span>' : ''} ${p.inJail ? '<span class="jail-tag">JAIL</span>' : ''} ${msIcons}</div>
+                <div class="pc-sub">${propCount} Companies · Stocks $${stockVal.toLocaleString()}${(p.loanDebt || 0) > 0 ? ` · <span class="text-danger">Debt $${p.loanDebt.toLocaleString()}</span>` : ''}</div>
               </div>
               <div class="pc-cash">
                 ${deltaHtml}
@@ -185,12 +201,34 @@ export class HudRenderer {
       })
       .join('');
 
+    const milestonesHtml = state.settings?.worldEventsEnabled
+      ? `
+        <div class="milestones-box">
+          <h4 class="hud-subhead">🏆 Tycoon Milestones (First-to-Claim)</h4>
+          <div class="milestone-list">
+            ${TYCOON_MILESTONES.map((m) => {
+              const claimed = state.milestones?.[m.id];
+              return `
+                <div class="milestone-row ${claimed ? 'claimed' : ''}" title="${escapeHtml(m.desc)}">
+                  <span>${m.icon} <b>${escapeHtml(m.name)}</b></span>
+                  ${claimed
+                    ? `<span class="ms-owner" style="color:${claimed.color}">${claimed.avatar} ${escapeHtml(claimed.playerName)}</span>`
+                    : `<span class="ms-reward">+$${m.reward.toLocaleString()}</span>`}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `
+      : '';
+
     this.els.hudBody.innerHTML = `
       ${debtBannerHtml}
       <div class="hud-list">${html}</div>
       <div class="hud-footer-actions">
         <button class="btn btn-ghost btn-sm" id="hudOpenTradeBtn" ${curr && !curr.isBot && (!this.lastLocalId || curr.id === this.lastLocalId) && !state.pendingAction ? '' : 'disabled'}>🤝 Propose Trade</button>
       </div>
+      ${milestonesHtml}
     `;
     this.els.hudBody.querySelector('#hudOpenTradeBtn')?.addEventListener('click', () => {
       this.showTradeComposer(state, curr);
@@ -264,15 +302,20 @@ export class HudRenderer {
     const isDebtTurn = !actor.isBot && curr?.id === actor.id && state.pendingAction?.type === 'DEBT_RESOLUTION';
     const ownedSpaces = BOARD_SPACES.filter((s) => state.properties[s.id]?.ownerId === actor.id);
 
+    const activeCardIds = ['INSIDER_PUMP', 'SHORT_ATTACK', 'HOSTILE_TAKEOVER', 'SURGE_PRICING', 'ANTITRUST_SPLIT', 'SPECIAL_DIVIDEND'];
     const cardsHtml = actor.cards.length
       ? actor.cards
           .map((cid, i) => {
             const c = POWERUP_CARDS[cid];
-            const usable = isMyTurn && ['INSIDER_PUMP', 'SHORT_ATTACK', 'HOSTILE_TAKEOVER'].includes(cid);
+            if (!c) return '';
+            const usable =
+              (isMyTurn && activeCardIds.includes(cid)) ||
+              (isMyTurn && cid === 'PRIVATE_JET' && state.phase === 'PRE_ROLL');
+            const badgeText = cid === 'PRIVATE_JET' ? (state.phase === 'PRE_ROLL' ? 'Pre-Roll' : 'Pre-Roll Only') : 'Auto';
             return `
               <div class="powerup-card" style="border-left-color:${c.color}">
                 <div class="pu-top"><span>${c.icon} <b>${c.name}</b></span>
-                  ${usable ? `<button class="btn btn-primary btn-xs" data-usecard="${cid}" data-cidx="${i}">Use</button>` : `<span class="pu-passive">Auto</span>`}
+                  ${usable ? `<button class="btn btn-primary btn-xs" data-usecard="${cid}" data-cidx="${i}">Use</button>` : `<span class="pu-passive">${badgeText}</span>`}
                 </div>
                 <p>${c.description}</p>
               </div>
@@ -281,10 +324,30 @@ export class HudRenderer {
           .join('')
       : '<p class="empty-msg">No Power-Up cards yet. Draw <b>?</b> Breaking News or win Casino jackpots!</p>';
 
+    const debt = actor.loanDebt || 0;
+    const canBorrow = (isMyTurn || isDebtTurn) && debt + LOAN_INCREMENT <= MAX_LOAN_DEBT;
+    const canRepayOne = isMyTurn && debt > 0 && actor.cash >= Math.min(debt, LOAN_INCREMENT);
+    const canRepayAll = isMyTurn && debt > LOAN_INCREMENT && actor.cash >= debt;
+    const loanBoxHtml = `
+      <div class="loan-card">
+        <div class="lc-top">
+          <b>🏦 Corporate Credit Line</b>
+          <span class="${debt > 0 ? 'text-danger' : ''}">$${debt.toLocaleString()} / $${MAX_LOAN_DEBT.toLocaleString()}</span>
+        </div>
+        <div class="lc-sub">10% interest is deducted each time you pass GO. Deducted from Net Worth.</div>
+        <div class="lc-btns">
+          <button type="button" class="btn btn-primary btn-xs" id="hudBorrowLoanBtn" ${canBorrow ? '' : 'disabled'}>Borrow +$${LOAN_INCREMENT.toLocaleString()}</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="hudRepayLoanBtn" ${canRepayOne ? '' : 'disabled'}>Repay $${Math.min(Math.max(debt, LOAN_INCREMENT), LOAN_INCREMENT).toLocaleString()}</button>
+          ${canRepayAll ? `<button type="button" class="btn btn-success btn-xs" id="hudRepayAllLoanBtn">Repay All ($${debt.toLocaleString()})</button>` : ''}
+        </div>
+      </div>
+    `;
+
     const propsHtml = ownedSpaces.length
       ? ownedSpaces
           .map((s) => {
             const pr = state.properties[s.id];
+            const upgCost = this.engine.getUpgradeCost(s);
             const canUpg = isMyTurn && this.engine.canUpgradeProperty(actor.id, s.id);
             const lvlText = pr.level === 5 ? 'Mega-HQ 🏢' : pr.level > 0 ? `${pr.level}★` : 'Base';
             const canMort = (isMyTurn && (!pr.mortgaged ? pr.level === 0 : actor.cash >= Math.round(s.price * 0.55))) || (isDebtTurn && !pr.mortgaged && pr.level === 0);
@@ -293,10 +356,10 @@ export class HudRenderer {
                 <span class="prop-dot" style="background:${s.color}"></span>
                 <div class="prop-info" data-inspect="${s.id}">
                   <b>${escapeHtml(s.name)}</b>
-                  <small>${lvlText}${pr.mortgaged ? ' · Mortgaged' : ''}</small>
+                  <small>${lvlText}${pr.mortgaged ? ' · Mortgaged' : ''}${(pr.surgeTurns || 0) > 0 ? ` · ⚡2× (${pr.surgeTurns}r)` : ''}</small>
                 </div>
                 <div class="prop-btns">
-                  ${s.upgradeCost ? `<button class="btn-xs btn-buy" data-upg="${s.id}" ${canUpg ? '' : 'disabled'} title="Upgrade ($${s.upgradeCost})">▲</button>` : ''}
+                  ${s.upgradeCost ? `<button class="btn-xs btn-buy" data-upg="${s.id}" ${canUpg ? '' : 'disabled'} title="Upgrade ($${upgCost})">▲</button>` : ''}
                   ${pr.level > 0 && (isMyTurn || isDebtTurn) ? `<button class="btn-xs btn-sell" data-dng="${s.id}" title="Sell Upgrade">▼</button>` : ''}
                   <button class="btn-xs btn-ghost" data-mort="${s.id}" ${canMort ? '' : 'disabled'}>${pr.mortgaged ? 'Unmort' : 'Mort'}</button>
                 </div>
@@ -308,12 +371,22 @@ export class HudRenderer {
 
     this.els.hudBody.innerHTML = `
       ${debtBannerHtml}
+      ${loanBoxHtml}
       <h4 class="hud-subhead">Corporate Power-Up Cards</h4>
       <div class="pu-list">${cardsHtml}</div>
       <h4 class="hud-subhead">Your Companies (${ownedSpaces.length})</h4>
       <div class="prop-list">${propsHtml}</div>
     `;
 
+    this.els.hudBody.querySelector('#hudBorrowLoanBtn')?.addEventListener('click', () => {
+      this.handlers.onAction({ type: 'TAKE_LOAN', amount: LOAN_INCREMENT });
+    });
+    this.els.hudBody.querySelector('#hudRepayLoanBtn')?.addEventListener('click', () => {
+      this.handlers.onAction({ type: 'REPAY_LOAN', amount: LOAN_INCREMENT });
+    });
+    this.els.hudBody.querySelector('#hudRepayAllLoanBtn')?.addEventListener('click', () => {
+      this.handlers.onAction({ type: 'REPAY_LOAN', amount: 'ALL' });
+    });
     this.els.hudBody.querySelectorAll('[data-upg]').forEach((b) => {
       b.onclick = () => this.handlers.onAction({ type: 'UPGRADE_PROPERTY', spaceId: Number(b.dataset.upg) });
     });
@@ -349,9 +422,10 @@ export class HudRenderer {
           return `<div class="deed-row ${prop?.level === idx ? 'active' : ''}"><span>${lbl}${idx === 0 && hasMonopoly ? ' (2× Monopoly)' : ''}</span><b>$${val.toLocaleString()}</b></div>`;
         })
         .join('');
+      const upgCost = this.engine.getUpgradeCost(space);
       bodyHtml = `
         <div class="deed-table">${rows}</div>
-        <p class="modal-sub">Sector: <b>${SECTORS[space.sector].name} (${space.sector})</b> · Upgrade Cost: <b>$${space.upgradeCost.toLocaleString()}</b></p>
+        <p class="modal-sub">Sector: <b>${SECTORS[space.sector].name} (${space.sector})</b> · Upgrade Cost: <b>$${upgCost.toLocaleString()}</b>${upgCost < space.upgradeCost ? ' <span class="text-success">(Subsidy -30%)</span>' : ''}</p>
       `;
     } else if (space.type === 'FINTECH') {
       const ownedCount = owner
@@ -371,6 +445,7 @@ export class HudRenderer {
     const statusBadges = [];
     if (prop?.mortgaged) statusBadges.push('<span class="deed-status-pill mort">MORTGAGED</span>');
     if (prop?.frozenTurns > 0) statusBadges.push(`<span class="deed-status-pill frozen">❄️ DDoS Frozen (${prop.frozenTurns}r)</span>`);
+    if (prop?.surgeTurns > 0) statusBadges.push(`<span class="deed-status-pill surge">⚡ Surge 2× (${prop.surgeTurns}r)</span>`);
 
     const isOwnerTurn = owner && viewingPlayer && owner.id === viewingPlayer.id && !viewingPlayer.isBot && curr?.id === viewingPlayer.id;
     const canManageNormal = isOwnerTurn && !state.pendingAction;
@@ -381,14 +456,15 @@ export class HudRenderer {
       const btns = [];
       if (canManageNormal && space.upgradeCost && prop.level < 5) {
         const canUpg = this.engine.canUpgradeProperty(owner.id, spaceId);
-        btns.push(`<button class="btn btn-success btn-sm" id="deedUpgBtn" ${canUpg ? '' : 'disabled'}>▲ Upgrade ($${space.upgradeCost.toLocaleString()})</button>`);
+        const upgCost = this.engine.getUpgradeCost(space);
+        btns.push(`<button class="btn btn-success btn-sm" id="deedUpgBtn" ${canUpg ? '' : 'disabled'}>▲ Upgrade ($${upgCost.toLocaleString()})</button>`);
       }
       if (prop.level > 0) {
         const refund = Math.round(space.upgradeCost * 0.5);
         btns.push(`<button class="btn btn-amber btn-sm" id="deedDngBtn">▼ Sell Upgrade (+$${refund.toLocaleString()})</button>`);
       }
       if (!prop.mortgaged) {
-        const mortVal = Math.round(space.price * 0.5);
+        const mortVal = this.engine.getMortgageValue(space);
         btns.push(`<button class="btn btn-ghost btn-sm" id="deedMortBtn" ${prop.level > 0 ? 'disabled title="Sell upgrades before mortgaging"' : ''}>🏦 Mortgage (+$${mortVal.toLocaleString()})</button>`);
       } else if (canManageNormal) {
         const unmortCost = Math.round(space.price * 0.55);
@@ -468,6 +544,97 @@ export class HudRenderer {
         };
       });
       this.els.modalEl.querySelector('#cancelPu').onclick = () => this.closeModal();
+    } else if (cardId === 'PRIVATE_JET') {
+      const spacesHtml = BOARD_SPACES.filter((s) => s.id !== actor.pos)
+        .map((s) => {
+          const pr = state.properties[s.id];
+          const ownerTag = pr?.ownerId ? ' · Owned' : s.price ? ` · $${s.price}` : '';
+          return `<button class="chip-btn" style="border-color:${s.color || '#64748b'}" data-jetspace="${s.id}">#${s.id} <b>${escapeHtml(s.name)}</b><small>${ownerTag}</small></button>`;
+        })
+        .join('');
+      this.openModal(`
+        <h2 class="modal-title">✈️ Private Jet</h2>
+        <p class="news-body">${card.description}</p>
+        <div class="chip-row jet-grid">${spacesHtml}</div>
+        <div class="modal-actions"><button class="btn btn-ghost" id="cancelPu">Cancel</button></div>
+      `);
+      this.els.modalEl.querySelectorAll('[data-jetspace]').forEach((b) => {
+        b.onclick = () => {
+          this.closeModal();
+          this.handlers.onAction({ type: 'USE_POWERUP', cardId, spaceId: Number(b.dataset.jetspace) });
+        };
+      });
+      this.els.modalEl.querySelector('#cancelPu').onclick = () => this.closeModal();
+    } else if (cardId === 'SURGE_PRICING') {
+      const targets = BOARD_SPACES.filter((s) => {
+        const pr = state.properties[s.id];
+        return s.type === 'COMPANY' && pr && pr.ownerId === actor.id && !pr.mortgaged;
+      });
+      const listHtml = targets.length
+        ? targets
+            .map((s) => `<button class="chip-btn" style="border-color:${s.color}" data-surgespace="${s.id}"><b>${escapeHtml(s.name)}</b> ($${this.engine.calculateRent(s.id).toLocaleString()} → 2×)</button>`)
+            .join('')
+        : '<p class="news-body">You need an unmortgaged company first.</p>';
+      this.openModal(`
+        <h2 class="modal-title">⚡ Surge Pricing</h2>
+        <p class="news-body">${card.description}</p>
+        <div class="chip-row">${listHtml}</div>
+        <div class="modal-actions"><button class="btn btn-ghost" id="cancelPu">Cancel</button></div>
+      `);
+      this.els.modalEl.querySelectorAll('[data-surgespace]').forEach((b) => {
+        b.onclick = () => {
+          this.closeModal();
+          this.handlers.onAction({ type: 'USE_POWERUP', cardId, spaceId: Number(b.dataset.surgespace) });
+        };
+      });
+      this.els.modalEl.querySelector('#cancelPu').onclick = () => this.closeModal();
+    } else if (cardId === 'ANTITRUST_SPLIT') {
+      const targets = BOARD_SPACES.filter((s) => {
+        const pr = state.properties[s.id];
+        return pr && pr.ownerId && pr.ownerId !== actor.id && pr.level > 0;
+      });
+      const listHtml = targets.length
+        ? targets
+            .map((s) => {
+              const pr = state.properties[s.id];
+              const own = state.players.find((p) => p.id === pr.ownerId);
+              return `<button class="chip-btn" data-antispace="${s.id}"><b>${escapeHtml(s.name)}</b> (${escapeHtml(own?.name || '')} · Lvl ${pr.level} → ${pr.level - 1})</button>`;
+            })
+            .join('')
+        : '<p class="news-body">No rival companies have upgrades to split right now.</p>';
+      this.openModal(`
+        <h2 class="modal-title">🔨 Antitrust Split</h2>
+        <p class="news-body">${card.description}</p>
+        <div class="chip-row">${listHtml}</div>
+        <div class="modal-actions"><button class="btn btn-ghost" id="cancelPu">Cancel</button></div>
+      `);
+      this.els.modalEl.querySelectorAll('[data-antispace]').forEach((b) => {
+        b.onclick = () => {
+          this.closeModal();
+          this.handlers.onAction({ type: 'USE_POWERUP', cardId, spaceId: Number(b.dataset.antispace) });
+        };
+      });
+      this.els.modalEl.querySelector('#cancelPu').onclick = () => this.closeModal();
+    } else if (cardId === 'SPECIAL_DIVIDEND') {
+      const held = Object.entries(actor.stocks || {}).filter(([, c]) => c > 0);
+      const listHtml = held.length
+        ? held
+            .map(([sec, cnt]) => `<button class="chip-btn" style="border-color:${state.stocks[sec]?.color || '#059669'}" data-divsec="${sec}"><b>${sec}</b> (${cnt} sh → +$${(cnt * 350).toLocaleString()})</button>`)
+            .join('')
+        : '<p class="news-body">Buy at least 1 stock share first to collect a Special Dividend.</p>';
+      this.openModal(`
+        <h2 class="modal-title">💎 Special Dividend</h2>
+        <p class="news-body">${card.description}</p>
+        <div class="chip-row">${listHtml}</div>
+        <div class="modal-actions"><button class="btn btn-ghost" id="cancelPu">Cancel</button></div>
+      `);
+      this.els.modalEl.querySelectorAll('[data-divsec]').forEach((b) => {
+        b.onclick = () => {
+          this.closeModal();
+          this.handlers.onAction({ type: 'USE_POWERUP', cardId, sector: b.dataset.divsec });
+        };
+      });
+      this.els.modalEl.querySelector('#cancelPu').onclick = () => this.closeModal();
     }
   }
 
@@ -481,6 +648,8 @@ export class HudRenderer {
     const theirProps = BOARD_SPACES.filter((s) => state.properties[s.id]?.ownerId === partner.id && state.properties[s.id].level === 0);
     const myStocks = Object.entries(actor.stocks || {}).filter(([, c]) => c > 0);
     const theirStocks = Object.entries(partner.stocks || {}).filter(([, c]) => c > 0);
+    const myCards = actor.cards || [];
+    const theirCards = partner.cards || [];
 
     const partnerOpts = partners
       .map((p) => `<option value="${p.id}" ${p.id === partner.id ? 'selected' : ''}>${p.avatar} ${escapeHtml(p.name)} ($${p.cash.toLocaleString()})</option>`)
@@ -497,6 +666,7 @@ export class HudRenderer {
             ${myProps.map((s) => `<label><input type="checkbox" class="tr-give-prop" value="${s.id}"> ${escapeHtml(s.name)} <small>($${s.price})</small></label>`).join('') || '<small>No un-upgraded companies</small>'}
           </div>
           ${myStocks.length ? `<div class="trade-stocks">${myStocks.map(([sec, cnt]) => `<label class="tr-stock-row"><span><b>${sec}</b> (${cnt} @ $${state.stocks[sec]?.price})</span><input type="number" class="tr-give-stock" data-sec="${sec}" value="0" min="0" max="${cnt}"></label>`).join('')}</div>` : ''}
+          ${myCards.length ? `<div class="trade-checks trade-cards">${myCards.map((cid) => `<label><input type="checkbox" class="tr-give-card" value="${cid}"> ${POWERUP_CARDS[cid]?.icon || '🃏'} ${escapeHtml(POWERUP_CARDS[cid]?.name || cid)}</label>`).join('')}</div>` : ''}
         </div>
         <div class="trade-col">
           <h4>You Receive (${escapeHtml(partner.name)})</h4>
@@ -505,6 +675,7 @@ export class HudRenderer {
             ${theirProps.map((s) => `<label><input type="checkbox" class="tr-want-prop" value="${s.id}"> ${escapeHtml(s.name)} <small>($${s.price})</small></label>`).join('') || '<small>No un-upgraded companies</small>'}
           </div>
           ${theirStocks.length ? `<div class="trade-stocks">${theirStocks.map(([sec, cnt]) => `<label class="tr-stock-row"><span><b>${sec}</b> (${cnt} @ $${state.stocks[sec]?.price})</span><input type="number" class="tr-want-stock" data-sec="${sec}" value="0" min="0" max="${cnt}"></label>`).join('')}</div>` : ''}
+          ${theirCards.length ? `<div class="trade-checks trade-cards">${theirCards.map((cid) => `<label><input type="checkbox" class="tr-want-card" value="${cid}"> ${POWERUP_CARDS[cid]?.icon || '🃏'} ${escapeHtml(POWERUP_CARDS[cid]?.name || cid)}</label>`).join('')}</div>` : ''}
         </div>
       </div>
       <div class="trade-val-bar" id="tradeValBar">Value Offered: <b>$0</b> · Value Requested: <b>$0</b></div>
@@ -527,10 +698,13 @@ export class HudRenderer {
         const cnt = Math.max(0, Math.min(Number(el.max), Number(el.value) || 0));
         wantVal += cnt * (state.stocks[el.dataset.sec]?.price || 0);
       });
+      giveVal += this.els.modalEl.querySelectorAll('.tr-give-card:checked').length * 700;
+      wantVal += this.els.modalEl.querySelectorAll('.tr-want-card:checked').length * 700;
       this.els.modalEl.querySelector('#tradeValBar').innerHTML = `Value Offered: <b>$${giveVal.toLocaleString()}</b> · Value Requested: <b>$${wantVal.toLocaleString()}</b>`;
     };
 
     this.els.modalEl.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', updateTradeValBar));
+    this.els.modalEl.querySelectorAll('input[type="checkbox"]').forEach((inp) => inp.addEventListener('change', updateTradeValBar));
     this.els.modalEl.querySelector('#trPartner').onchange = (e) => {
       this.selectedTradePartner = e.target.value;
       this.showTradeComposer(state, actor);
@@ -539,6 +713,8 @@ export class HudRenderer {
     this.els.modalEl.querySelector('#sendTradeBtn').onclick = () => {
       const giveProps = [...this.els.modalEl.querySelectorAll('.tr-give-prop:checked')].map((i) => Number(i.value));
       const wantProps = [...this.els.modalEl.querySelectorAll('.tr-want-prop:checked')].map((i) => Number(i.value));
+      const giveCards = [...this.els.modalEl.querySelectorAll('.tr-give-card:checked')].map((i) => i.value);
+      const wantCards = [...this.els.modalEl.querySelectorAll('.tr-want-card:checked')].map((i) => i.value);
       const giveCash = Math.max(0, Number(this.els.modalEl.querySelector('#trGiveCash').value) || 0);
       const wantCash = Math.max(0, Number(this.els.modalEl.querySelector('#trWantCash').value) || 0);
       const giveStocks = {};
@@ -554,9 +730,44 @@ export class HudRenderer {
       this.closeModal();
       this.handlers.onAction({
         type: 'PROPOSE_TRADE',
-        offer: { toPlayerId: partner.id, giveCash, wantCash, giveProps, wantProps, giveStocks, wantStocks },
+        offer: { toPlayerId: partner.id, giveCash, wantCash, giveProps, wantProps, giveStocks, wantStocks, giveCards, wantCards },
       });
     };
+  }
+
+  buildHudTimerBarHtml(state) {
+    const t = state?.timer;
+    if (!t || !t.active) return '';
+    const secs = Math.max(0, Math.ceil((t.remainingMs || 0) / 1000));
+    const pct = Math.max(0, Math.min(100, Math.round(((t.remainingMs || 0) / Math.max(1, t.durationMs || 1)) * 100)));
+    const stateCls = t.paused ? 'is-paused' : secs <= 4 ? 'is-urgent' : secs <= 7 ? 'is-warn' : '';
+    return `
+      <div class="modal-timer-bar ${stateCls}" id="hudModalTimerWrap">
+        <div class="timer-top-row">
+          <span class="timer-lbl">${t.paused ? `⏸ Paused by ${escapeHtml(t.pausedByName || 'Player')}` : `⏱️ ${escapeHtml(t.label)}`}</span>
+          <div class="timer-right">
+            <span class="timer-secs" id="hudModalTimerSecs">${secs}s</span>
+            <button type="button" class="btn btn-ghost btn-2xs" id="hudPauseTimerBtn">${t.paused ? '▶ Resume' : '⏸ Pause Timer'}</button>
+          </div>
+        </div>
+        <div class="timer-track"><div class="timer-fill" id="hudModalTimerFill" style="width:${pct}%"></div></div>
+      </div>
+    `;
+  }
+
+  updateTimerDisplay(info) {
+    this.lastTimerInfo = info;
+    const wrap = this.els.modalEl?.querySelector('#hudModalTimerWrap');
+    if (!wrap || !info || !info.active) return;
+    const secsEl = wrap.querySelector('#hudModalTimerSecs');
+    const fillEl = wrap.querySelector('#hudModalTimerFill');
+    const secs = Math.max(0, Math.ceil(info.remainingMs / 1000));
+    const pct = Math.max(0, Math.min(100, (info.remainingMs / Math.max(1, info.durationMs)) * 100));
+    if (secsEl) secsEl.textContent = `${secs}s`;
+    if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+    wrap.classList.toggle('is-paused', !!info.paused);
+    wrap.classList.toggle('is-urgent', !info.paused && secs <= 4);
+    wrap.classList.toggle('is-warn', !info.paused && secs > 4 && secs <= 7);
   }
 
   showIncomingTradeModal(state, tr) {
@@ -566,23 +777,32 @@ export class HudRenderer {
     const wantNames = tr.wantProps.map((id) => BOARD_SPACES[id]?.name).join(', ') || 'None';
     const giveStocks = Object.entries(tr.giveStocks || {}).filter(([, c]) => c > 0).map(([s, c]) => `${c} ${s}`).join(', ') || 'None';
     const wantStocks = Object.entries(tr.wantStocks || {}).filter(([, c]) => c > 0).map(([s, c]) => `${c} ${s}`).join(', ') || 'None';
+    const giveCards = (tr.giveCards || []).map((cid) => POWERUP_CARDS[cid]?.name || cid).join(', ') || 'None';
+    const wantCards = (tr.wantCards || []).map((cid) => POWERUP_CARDS[cid]?.name || cid).join(', ') || 'None';
     this.openModal(`
+      ${this.buildHudTimerBarHtml(state)}
       <h2 class="modal-title">🤝 Trade Offer for ${escapeHtml(to.name)}</h2>
       <p class="news-body"><b>${escapeHtml(from.name)}</b> offers:<br>
-        <b>+$${tr.giveCash.toLocaleString()}</b> · Companies: <b>${escapeHtml(giveNames)}</b> · Stocks: <b>${escapeHtml(giveStocks)}</b><br>
+        <b>+$${tr.giveCash.toLocaleString()}</b> · Companies: <b>${escapeHtml(giveNames)}</b> · Stocks: <b>${escapeHtml(giveStocks)}</b> · Cards: <b>${escapeHtml(giveCards)}</b><br>
         in exchange for:<br>
-        <b>$${tr.wantCash.toLocaleString()}</b> · Companies: <b>${escapeHtml(wantNames)}</b> · Stocks: <b>${escapeHtml(wantStocks)}</b>
+        <b>$${tr.wantCash.toLocaleString()}</b> · Companies: <b>${escapeHtml(wantNames)}</b> · Stocks: <b>${escapeHtml(wantStocks)}</b> · Cards: <b>${escapeHtml(wantCards)}</b>
       </p>
       <div class="modal-actions">
         <button class="btn btn-success" id="accTradeBtn">Accept Trade</button>
         <button class="btn btn-danger" id="decTradeBtn">Decline</button>
       </div>
     `);
+    this.els.modalEl.querySelector('#hudPauseTimerBtn')?.addEventListener('click', () => {
+      this.handlers.onAction({ type: 'TIMER_TOGGLE_PAUSE' }, to.id);
+    });
+    if (this.lastTimerInfo) this.updateTimerDisplay(this.lastTimerInfo);
     this.els.modalEl.querySelector('#accTradeBtn').onclick = () => {
+      this.openIncomingTradeKey = null;
       this.closeModal();
       this.handlers.onAction({ type: 'TRADE_RESPOND', accept: true }, to.id);
     };
     this.els.modalEl.querySelector('#decTradeBtn').onclick = () => {
+      this.openIncomingTradeKey = null;
       this.closeModal();
       this.handlers.onAction({ type: 'TRADE_RESPOND', accept: false }, to.id);
     };

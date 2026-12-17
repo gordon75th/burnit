@@ -1,13 +1,15 @@
-import { BOARD_SPACES, LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js?v=4';
-import { getFallbackLogoSvg } from './data/brandLogos.js?v=4';
-import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js?v=4';
-import { AIBotController } from './engine/aiBot.js?v=4';
-import { MultiplayerManager, generateRoomCode, getClientUuid } from './net/multiplayer.js?v=4';
-import { BoardRenderer, escapeHtml } from './ui/boardRenderer.js?v=4';
-import { MinigameRenderer } from './ui/minigameRenderer.js?v=4';
-import { HudRenderer } from './ui/hudRenderer.js?v=4';
-import { soundFX } from './utils/audio.js?v=4';
-import { drawQRCode } from './utils/qrcode.js?v=4';
+import { BOARD_SPACES, LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js?v=5';
+import { getFallbackLogoSvg } from './data/brandLogos.js?v=5';
+import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js?v=5';
+import { AIBotController } from './engine/aiBot.js?v=5';
+import { TurnTimerController } from './engine/turnTimer.js?v=5';
+import { GLOBAL_EVENTS } from './engine/worldEvents.js?v=5';
+import { MultiplayerManager, generateRoomCode, getClientUuid } from './net/multiplayer.js?v=5';
+import { BoardRenderer, escapeHtml } from './ui/boardRenderer.js?v=5';
+import { MinigameRenderer } from './ui/minigameRenderer.js?v=5';
+import { HudRenderer } from './ui/hudRenderer.js?v=5';
+import { soundFX } from './utils/audio.js?v=5';
+import { drawQRCode } from './utils/qrcode.js?v=5';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -16,11 +18,14 @@ const stateUI = {
   presetId: 'party20',
   quickBuild: true,
   auctionsEnabled: true,
+  timerPreset: 'normal',
+  worldEventsEnabled: true,
   roomCode: generateRoomCode(),
   localPlayerId: null, // null in LOCAL pass-and-play; player.id in ONLINE
   zoomed: false,
   lastAnimatedRollId: 0,
   lastShownRentEventId: 0,
+  lastShownMilestoneId: 0,
   roster: [
     { id: 'p1', name: 'Alex', color: PLAYER_COLORS[0].hex, avatar: PLAYER_AVATARS[0], isBot: false, peerUuid: null },
     { id: 'p2', name: 'Mia', color: PLAYER_COLORS[1].hex, avatar: PLAYER_AVATARS[1], isBot: true, peerUuid: null },
@@ -46,9 +51,14 @@ const boardRenderer = new BoardRenderer($('#gameBoard'), engine, {
   onOpenDonut: () => minigameRenderer.openDonutModal(),
 });
 
-const minigameRenderer = new MinigameRenderer($('#minigameOverlay'), engine, (action, explicitActorId) => {
-  dispatchGameAction(action, explicitActorId);
-});
+const minigameRenderer = new MinigameRenderer(
+  $('#minigameOverlay'),
+  engine,
+  (action, explicitActorId) => {
+    dispatchGameAction(action, explicitActorId);
+  },
+  () => net.role !== 'GUEST'
+);
 
 const hudRenderer = new HudRenderer(
   {
@@ -135,7 +145,10 @@ const net = new MultiplayerManager({
     if (!engine.state) return;
     const player = engine.state.players.find((p) => p.peerId === clientUuid);
     if (!player) return;
-    const res = engine.dispatch(action, player.id);
+    const cleanAction = action?.type === 'TIMER_TOGGLE_PAUSE' && typeof action.remainingMs !== 'number'
+      ? { ...action, remainingMs: turnTimer.getLiveRemainingMs() }
+      : action;
+    const res = engine.dispatch(cleanAction, player.id, { isHost: false });
     if (!res.ok) {
       if (res.error) {
         net.broadcastFromHost({ type: 'ERROR_MSG', message: res.error, _to: clientUuid });
@@ -163,15 +176,36 @@ const net = new MultiplayerManager({
       btn.textContent = '🔗 Join Room';
     }
     const firstEnter = $('#gameScreen').classList.contains('hidden');
-    engine.state = remoteState;
+    engine.state = GameEngine.normalizeState(remoteState);
     const me = remoteState.players.find((p) => p.peerId === myUuid);
     stateUI.localPlayerId = me ? me.id : '__SPECTATOR__';
     if (firstEnter) {
       stateUI.lastAnimatedRollId = remoteState.lastRollEvent?.id || 0;
       stateUI.lastShownRentEventId = remoteState.lastRentEvent?.id || 0;
+      stateUI.lastShownMilestoneId = remoteState.lastMilestoneEvent?.id || 0;
       enterGameScreen();
     }
     handleStatePresentation(false);
+  },
+});
+
+const turnTimer = new TurnTimerController(engine, {
+  isHostOrLocal: () => net.role !== 'GUEST',
+  isAnimating: () => boardRenderer.isAnimating || minigameRenderer.plinkoAnimating,
+  onTimeoutDispatch: (action, actorId, alreadyDispatched = false) => {
+    if (!alreadyDispatched && action) {
+      const res = engine.dispatch(action, actorId, { fromTimeout: true });
+      if (!res?.ok) {
+        turnTimer.sync(engine.state);
+        return;
+      }
+    }
+    afterStateMutated();
+  },
+  onTickDisplay: (info) => {
+    boardRenderer.updateTimerDisplay(info);
+    minigameRenderer.updateTimerDisplay(info);
+    hudRenderer.updateTimerDisplay(info);
   },
 });
 
@@ -210,11 +244,16 @@ document.addEventListener(
 function dispatchGameAction(action, explicitActorId = null) {
   soundFX.unlock();
   if (boardRenderer.isAnimating) return;
+  const enrichedAction =
+    action?.type === 'TIMER_TOGGLE_PAUSE' && typeof action.remainingMs !== 'number'
+      ? { ...action, remainingMs: turnTimer.getLiveRemainingMs() }
+      : action;
+
   if (net.role === 'GUEST') {
     const { sentRemote } = net.sendToHost({
       type: 'ACTION_INTENT',
       clientUuid: net.clientUuid,
-      action,
+      action: enrichedAction,
     });
     if (!sentRemote && net.receivedViaMqtt) {
       showToast('Reconnecting to room... tap again in a moment.');
@@ -222,7 +261,7 @@ function dispatchGameAction(action, explicitActorId = null) {
     return;
   }
   const actorId = explicitActorId || stateUI.localPlayerId || engine.getCurrentPlayer()?.id;
-  const res = engine.dispatch(action, actorId);
+  const res = engine.dispatch(enrichedAction, actorId, { isHost: true });
   if (!res.ok) {
     if (res.error) showToast(res.error);
     return;
@@ -231,6 +270,7 @@ function dispatchGameAction(action, explicitActorId = null) {
 }
 
 function afterStateMutated() {
+  turnTimer.sync(engine.state);
   if (net.role === 'HOST') {
     net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
   } else if (stateUI.lobbyMode === 'LOCAL') {
@@ -251,20 +291,52 @@ function handleStatePresentation(isHostOrLocal) {
     const roller = s.players.find((p) => p.id === rollEv.playerId);
     minigameRenderer.closeAll();
     updateTopPills(s);
+    updateAfkBanner(s);
     // Keep HUD & center log spoiler-free until the dice & token hop animation completes
     boardRenderer.playDiceAndHopAnimation(rollEv, s, stateUI.localPlayerId, !!roller?.isBot, () => {
+      turnTimer.sync(engine.state);
       renderAll();
       checkRentCelebration(engine.state);
-      if (isHostOrLocal) aiBot.scheduleNext();
+      checkMilestoneCelebration(engine.state);
+      if (isHostOrLocal) {
+        if (net.role === 'HOST') net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
+        aiBot.scheduleNext();
+      }
     });
+    turnTimer.sync(s);
     return;
   }
 
+  turnTimer.sync(s);
   renderAll();
   checkRentCelebration(s);
+  checkMilestoneCelebration(s);
   if (isHostOrLocal && !boardRenderer.isAnimating) {
     aiBot.scheduleNext();
   }
+}
+
+function checkMilestoneCelebration(s) {
+  const ev = s?.lastMilestoneEvent;
+  if (!ev || ev.id === stateUI.lastShownMilestoneId) return;
+  stateUI.lastShownMilestoneId = ev.id;
+  soundFX.jackpot();
+  showToast(`${ev.icon} ${ev.playerName} claimed ${ev.name} (+$${ev.reward.toLocaleString()})!`, 'celebrate');
+}
+
+function updateAfkBanner(s) {
+  const banner = $('#afkBanner');
+  if (!banner) return;
+  if (!s || s.phase === 'GAME_OVER') {
+    banner.classList.add('hidden');
+    return;
+  }
+  const curr = s.players[s.currentPlayerIndex];
+  const target = stateUI.localPlayerId
+    ? s.players.find((p) => p.id === stateUI.localPlayerId)
+    : curr;
+  const show = !!(target && !target.isBot && target.isAfk);
+  banner.classList.toggle('hidden', !show);
 }
 
 function checkRentCelebration(s) {
@@ -288,6 +360,18 @@ function updateTopPills(s) {
       : `Round ${s.round}`;
   $('#roundPill').textContent = roundLabel;
 
+  const evPill = $('#eventPill');
+  if (evPill) {
+    const ev = s.activeEvent ? GLOBAL_EVENTS[s.activeEvent.id] : null;
+    if (ev) {
+      evPill.textContent = `${ev.icon} ${ev.name} (${s.activeEvent.turnsLeft}r)`;
+      evPill.title = ev.description;
+      evPill.classList.remove('hidden');
+    } else {
+      evPill.classList.add('hidden');
+    }
+  }
+
   if (net.roomCode) {
     $('#roomPill').textContent = `Room: ${net.roomCode}`;
     $('#roomPill').classList.remove('hidden');
@@ -300,6 +384,7 @@ function renderAll() {
   if (!engine.state) return;
   const s = engine.state;
   updateTopPills(s);
+  updateAfkBanner(s);
 
   boardRenderer.render(s, stateUI.localPlayerId, net.role !== 'GUEST');
   if (!boardRenderer.isAnimating) {
@@ -340,6 +425,13 @@ function initLobby() {
 
   $('#toggleQuickBuild').onchange = (e) => { stateUI.quickBuild = e.target.checked; };
   $('#toggleAuctions').onchange = (e) => { stateUI.auctionsEnabled = e.target.checked; };
+  $('#toggleWorldEvents').onchange = (e) => { stateUI.worldEventsEnabled = e.target.checked; };
+  $('#timerPresetSelect').onchange = (e) => { stateUI.timerPreset = e.target.value; };
+  $('#afkReturnBtn').onclick = () => {
+    const curr = engine.getCurrentPlayer();
+    const actorId = stateUI.localPlayerId || curr?.id;
+    if (actorId) dispatchGameAction({ type: 'PLAYER_RETURN_AFK' }, actorId);
+  };
 
   $('#copyInviteBtn').onclick = () => {
     const url = $('#inviteUrlInput').value;
@@ -353,15 +445,18 @@ function initLobby() {
       const raw = localStorage.getItem(SAVE_STORAGE_KEY);
       if (!raw) return;
       aiBot.cancel();
+      turnTimer.destroy();
       boardRenderer.cancelAnimations();
       minigameRenderer.closeAll();
       hudRenderer.closeModal();
       hudRenderer.resetTracking();
-      engine.state = JSON.parse(raw);
+      engine.state = GameEngine.normalizeState(JSON.parse(raw));
       stateUI.localPlayerId = null;
       stateUI.lastAnimatedRollId = engine.state.lastRollEvent?.id || 0;
       stateUI.lastShownRentEventId = engine.state.lastRentEvent?.id || 0;
+      stateUI.lastShownMilestoneId = engine.state.lastMilestoneEvent?.id || 0;
       enterGameScreen();
+      turnTimer.sync(engine.state);
       renderAll();
       aiBot.scheduleNext();
     } catch {
@@ -553,6 +648,7 @@ function broadcastLobbyState() {
 function startNewMatch() {
   soundFX.unlock();
   aiBot.cancel();
+  turnTimer.destroy();
   boardRenderer.cancelAnimations();
   minigameRenderer.closeAll();
   hudRenderer.closeModal();
@@ -582,8 +678,12 @@ function startNewMatch() {
     presetId: stateUI.presetId,
     quickBuild: stateUI.quickBuild,
     auctionsEnabled: stateUI.auctionsEnabled,
+    timerPreset: stateUI.timerPreset,
+    worldEventsEnabled: stateUI.worldEventsEnabled,
     players: playersCfg,
   });
+
+  turnTimer.sync(engine.state);
 
   if (stateUI.lobbyMode === 'CREATE_ONLINE') {
     stateUI.localPlayerId = playersCfg[0].id;
@@ -597,6 +697,7 @@ function startNewMatch() {
 
   stateUI.lastAnimatedRollId = engine.state.lastRollEvent?.id || 0;
   stateUI.lastShownRentEventId = engine.state.lastRentEvent?.id || 0;
+  stateUI.lastShownMilestoneId = engine.state.lastMilestoneEvent?.id || 0;
   enterGameScreen();
   renderAll();
   aiBot.scheduleNext();
@@ -610,6 +711,7 @@ function enterGameScreen() {
 
 function returnToLobby() {
   aiBot.cancel();
+  turnTimer.destroy();
   boardRenderer.cancelAnimations();
   minigameRenderer.closeAll();
   hudRenderer.closeModal();
@@ -665,9 +767,9 @@ function showHelpModal() {
     <div style="text-align:left;font-size:0.88rem;line-height:1.5">
       <p><b>1. Acquire &amp; Upgrade Brands:</b> Roll dice around the 48-space board, buy iconic companies, and upgrade them from <b>1–4 Branches (★)</b> up to a <b>Mega-HQ (🏢)</b>.</p>
       <p><b>2. Live Sector Stock Exchange:</b> Open the <b>📈 Stocks</b> tab anytime on your turn to buy or sell shares in 11 sectors. Whenever rivals pay rent in a sector, shareholders earn <b>passive dividends</b>!</p>
-      <p><b>3. Chaotic Minigames:</b> Land on the <b>🎰 Casino</b> (Mega Slots, Rocket Crash, Roulette), <b>📋 Tax Audit</b> (Bribe timing slider!), <b>💼 Mystery Case</b>, <b>🪙 Meme Wheel</b>, or <b>&gt;_ Hacker Den</b> (sabotage rivals!).</p>
-      <p><b>4. Corporate Power-Ups:</b> Collect <i>Hostile Takeover</i>, <i>Insider Pump</i>, <i>Short Attack</i>, <i>Rent Shield</i>, and <i>Tax Haven</i> cards from Breaking News <code>?</code> and jackpots.</p>
-      <p><b>5. Online Play on GitHub Pages:</b> Choose <b>Create Online Room</b> and send your friends the invite link or let them scan the QR code on their iPad/PC!</p>
+      <p><b>3. Chaotic Minigames:</b> Land on the <b>🎰 Casino</b> (Mega Slots, Rocket Crash, Roulette, Blackjack, Plinko + Spectator Side-Bets!), <b>📋 Tax Audit</b>, <b>💼 Mystery Case</b>, <b>🪙 Meme Wheel</b>, or <b>&gt;_ Hacker Den</b>.</p>
+      <p><b>4. Power-Ups, Credit &amp; Events:</b> Collect 9 Corporate Power-Ups (including <i>Private Jet</i> &amp; <i>Surge Pricing</i>), borrow from your <b>Credit Line</b>, raise cash mid-buy or mid-auction, and race for <b>Tycoon Milestones</b> during rotating <b>Global Market Events</b>!</p>
+      <p><b>5. Action Timer &amp; Pause:</b> Each turn has a smart timer with a <b>Pause Timer</b> button whenever you need extra time to trade or strategize.</p>
     </div>
     <div class="modal-actions"><button class="btn btn-primary" id="closeHelpBtn">Got It!</button></div>
   `);

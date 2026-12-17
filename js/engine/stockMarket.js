@@ -1,4 +1,4 @@
-import { SECTORS } from '../data/boardData.js?v=4';
+import { SECTORS } from '../data/boardData.js?v=5';
 
 export const MIN_STOCK_PRICE = 80;
 export const MAX_STOCK_PRICE = 2500;
@@ -41,10 +41,10 @@ export function adjustAllSectors(stocks, pctDelta) {
   return results;
 }
 
-export function tickOrganicMarket(stocks) {
+export function tickOrganicMarket(stocks, bullishBoost = false) {
   for (const code of Object.keys(stocks)) {
-    // Slight bullish bias (-5% to +6%) so long games feel exciting
-    const drift = (Math.random() * 0.11) - 0.05;
+    // Bull Market shifts drift to purely positive [0%, +9%]; normal is [-5%, +6%]
+    const drift = bullishBoost ? Math.random() * 0.09 : (Math.random() * 0.11) - 0.05;
     adjustSectorPrice(stocks, code, drift);
   }
 }
