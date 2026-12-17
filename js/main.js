@@ -68,6 +68,18 @@ const net = new MultiplayerManager({
     $('#joinNetStatus').textContent = msg;
   },
   onError: (msg) => showToast(msg),
+  onJoinFailed: () => {
+    const btn = $('#joinRoomBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔗 Join Room';
+    }
+  },
+  onRoomCodeConflict: () => {
+    if (stateUI.lobbyMode !== 'CREATE_ONLINE') return;
+    stateUI.roomCode = generateRoomCode();
+    switchLobbyMode('CREATE_ONLINE');
+  },
   onPeerJoined: (clientUuid, profile) => {
     if (stateUI.lobbyMode !== 'CREATE_ONLINE') return;
     // Check if already in roster
@@ -113,12 +125,23 @@ const net = new MultiplayerManager({
     }
   },
   onLobbyState: (lobby) => {
+    const btn = $('#joinRoomBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔗 Join Room';
+    }
+    $('#joinNetStatus').textContent = `Joined room ${net.roomCode}! Waiting for Host to start...`;
     $('#guestWaitingBox').classList.remove('hidden');
     $('#guestRosterPreview').innerHTML = lobby.roster
       .map((r) => `<span class="preview-chip" style="background:${r.color}">${r.avatar} ${escapeHtml(r.name)} ${r.isBot ? '🤖' : ''}</span>`)
       .join('');
   },
   onGameState: (remoteState, myUuid) => {
+    const btn = $('#joinRoomBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔗 Join Room';
+    }
     const firstEnter = $('#gameScreen').classList.contains('hidden');
     engine.state = remoteState;
     const me = remoteState.players.find((p) => p.peerId === myUuid);
@@ -332,6 +355,9 @@ function initLobby() {
       showToast('Enter a valid room code.');
       return;
     }
+    const btn = $('#joinRoomBtn');
+    btn.disabled = true;
+    btn.textContent = '⏳ Connecting...';
     net.joinRoom(code, { name });
   };
 

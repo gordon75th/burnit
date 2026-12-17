@@ -5,6 +5,18 @@
  */
 
 const PEER_PREFIX = 'megacorp-monopoly-v1-';
+const PEER_FALLBACK_CDN = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+const PEER_CONFIG = {
+  debug: 1,
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ],
+  },
+};
 
 export function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -36,6 +48,14 @@ export class MultiplayerManager {
   }
 
   destroy() {
+    if (this._openTimer) {
+      clearTimeout(this._openTimer);
+      this._openTimer = null;
+    }
+    if (this._connTimer) {
+      clearTimeout(this._connTimer);
+      this._connTimer = null;
+    }
     for (const conn of this.connections.values()) {
       try { conn.close(); } catch {}
     }
@@ -60,35 +80,73 @@ export class MultiplayerManager {
     return typeof window.Peer === 'function';
   }
 
-  createRoom(roomCode, useBroadcast = false) {
+  async ensurePeerJsLoaded() {
+    if (this.isPeerJsAvailable()) return true;
+    // Wait briefly in case deferred script is still finishing
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      if (this.isPeerJsAvailable()) return true;
+      if (window.__peerLoadErr) break;
+    }
+    // Try fallback CDN if primary unpkg script failed or timed out
+    return new Promise((resolve) => {
+      const s = document.createElement('script');
+      s.src = PEER_FALLBACK_CDN;
+      s.async = true;
+      const done = () => resolve(this.isPeerJsAvailable());
+      s.onload = done;
+      s.onerror = done;
+      document.head.appendChild(s);
+    });
+  }
+
+  async createRoom(roomCode, useBroadcast = false) {
     this.destroy();
     this.role = 'HOST';
-    this.roomCode = roomCode.toUpperCase();
-    this.transport = useBroadcast || !this.isPeerJsAvailable() ? 'broadcast' : 'webrtc';
+    const targetCode = roomCode.toUpperCase();
+    this.roomCode = targetCode;
 
-    if (this.transport === 'broadcast') {
+    if (!useBroadcast) {
+      this.cb.onStatus?.('Loading online multiplayer...');
+      await this.ensurePeerJsLoaded();
+    }
+
+    if (useBroadcast || !this.isPeerJsAvailable()) {
+      this.transport = 'broadcast';
       this.startBroadcastHost();
       return;
     }
 
-    this.cb.onStatus?.('Connecting to signaling server...');
-    const peerId = `${PEER_PREFIX}${this.roomCode}`;
-    const peer = new window.Peer(peerId, { debug: 1 });
+    this.transport = 'webrtc';
+    this.cb.onStatus?.('Connecting to online signaling server...');
+    const peerId = `${PEER_PREFIX}${targetCode}`;
+    const peer = new window.Peer(peerId, PEER_CONFIG);
     this.peer = peer;
 
-    const timeout = setTimeout(() => {
+    this._openTimer = setTimeout(() => {
       if (this.peer === peer && !peer.open) {
-        this.cb.onStatus?.('Signaling unreachable — switched to Same-Browser Tab Sync.');
-        this.transport = 'broadcast';
+        this.cb.onStatus?.('Online signaling timed out. Check internet/adblocker or switch tabs to retry.');
+        this.cb.onError?.('Could not reach online signaling server.');
         try { peer.destroy(); } catch {}
-        this.peer = null;
-        this.startBroadcastHost();
+        if (this.peer === peer) this.peer = null;
       }
-    }, 6000);
+    }, 12000);
 
     peer.on('open', () => {
-      clearTimeout(timeout);
-      this.cb.onStatus?.(`Room ${this.roomCode} live! Share link or QR code.`);
+      if (this.peer !== peer) return;
+      clearTimeout(this._openTimer);
+      this._openTimer = null;
+      this.cb.onStatus?.(`Room ${targetCode} live! Share link or QR code.`);
+    });
+
+    peer.on('disconnected', () => {
+      if (this.peer === peer && !peer.destroyed) {
+        setTimeout(() => {
+          if (this.peer === peer && !peer.destroyed && peer.disconnected) {
+            try { peer.reconnect(); } catch {}
+          }
+        }, 1000);
+      }
     });
 
     peer.on('connection', (conn) => {
@@ -101,20 +159,22 @@ export class MultiplayerManager {
     });
 
     peer.on('error', (err) => {
-      clearTimeout(timeout);
+      if (this.peer !== peer) return;
+      clearTimeout(this._openTimer);
+      this._openTimer = null;
       if (err.type === 'unavailable-id') {
-        this.cb.onError?.('That room code is already in use. Generating a new one...');
+        this.cb.onError?.('Room code was taken — generating a new code...');
+        this.cb.onRoomCodeConflict?.();
       } else {
-        this.cb.onStatus?.(`WebRTC offline (${err.type || 'network'}) — Same-Browser Tab Sync ready.`);
-        this.transport = 'broadcast';
-        this.startBroadcastHost();
+        this.cb.onStatus?.(`Online room error (${err.type || 'network'}).`);
+        this.cb.onError?.(`Could not create online room (${err.type || 'network'}).`);
       }
     });
   }
 
   startBroadcastHost() {
     if (typeof BroadcastChannel === 'undefined') {
-      this.cb.onStatus?.('Local mode ready (WebRTC & BroadcastChannel unavailable).');
+      this.cb.onStatus?.('Online multiplayer unavailable (PeerJS blocked or offline).');
       return;
     }
     this.bc = new BroadcastChannel(`${PEER_PREFIX}${this.roomCode}`);
@@ -124,40 +184,76 @@ export class MultiplayerManager {
         this.handleHostIncoming(msg, null);
       }
     };
-    this.cb.onStatus?.(`Room ${this.roomCode} ready (Same-Browser Tab Sync active).`);
+    this.cb.onStatus?.(`Same-Browser Tab Sync only (${this.roomCode}) — PeerJS was blocked/offline.`);
   }
 
-  joinRoom(roomCode, profile, useBroadcast = false) {
+  async joinRoom(roomCode, profile, useBroadcast = false) {
     this.destroy();
     this.role = 'GUEST';
-    this.roomCode = roomCode.toUpperCase();
-    this.transport = useBroadcast || !this.isPeerJsAvailable() ? 'broadcast' : 'webrtc';
+    const targetCode = roomCode.toUpperCase();
+    this.roomCode = targetCode;
 
-    if (this.transport === 'broadcast') {
+    if (!useBroadcast) {
+      this.cb.onStatus?.('Loading online multiplayer...');
+      await this.ensurePeerJsLoaded();
+    }
+
+    if (useBroadcast) {
+      this.transport = 'broadcast';
       this.startBroadcastGuest(profile);
       return;
     }
 
-    this.cb.onStatus?.(`Joining room ${this.roomCode}...`);
-    const peer = new window.Peer(undefined, { debug: 1 });
+    if (!this.isPeerJsAvailable()) {
+      const msg = 'Online multiplayer library (PeerJS) could not load. Disable adblocker or check internet.';
+      this.cb.onStatus?.(msg);
+      this.cb.onError?.(msg);
+      this.cb.onJoinFailed?.();
+      return;
+    }
+
+    this.transport = 'webrtc';
+    this.cb.onStatus?.(`Joining room ${targetCode}...`);
+    const peer = new window.Peer(undefined, PEER_CONFIG);
     this.peer = peer;
 
-    const timeout = setTimeout(() => {
-      if (this.peer === peer && (!this.hostConn || !this.hostConn.open)) {
-        this.cb.onStatus?.('WebRTC server unreachable — trying Same-Browser Tab Sync...');
-        this.transport = 'broadcast';
+    this._openTimer = setTimeout(() => {
+      if (this.peer === peer && !peer.open) {
+        const msg = 'Signaling server timed out. Check your connection and try again.';
+        this.cb.onStatus?.(msg);
+        this.cb.onError?.(msg);
+        this.cb.onJoinFailed?.();
         try { peer.destroy(); } catch {}
-        this.peer = null;
-        this.startBroadcastGuest(profile);
+        if (this.peer === peer) this.peer = null;
       }
-    }, 6500);
+    }, 12000);
 
     peer.on('open', () => {
-      const conn = peer.connect(`${PEER_PREFIX}${this.roomCode}`, { reliable: true });
+      if (this.peer !== peer) return;
+      clearTimeout(this._openTimer);
+      this._openTimer = null;
+      this.cb.onStatus?.(`Connecting to host ${targetCode}...`);
+
+      const conn = peer.connect(`${PEER_PREFIX}${targetCode}`, { reliable: true });
       this.hostConn = conn;
+
+      this._connTimer = setTimeout(() => {
+        if (this.peer === peer && (!conn.open)) {
+          const msg = `Timed out connecting to room ${targetCode}. Ask host to keep Create Online Room open, or check firewall/NAT.`;
+          this.cb.onStatus?.(msg);
+          this.cb.onError?.(msg);
+          this.cb.onJoinFailed?.();
+          try { conn.close(); } catch {}
+          try { peer.destroy(); } catch {}
+          if (this.peer === peer) this.peer = null;
+        }
+      }, 15000);
+
       conn.on('open', () => {
-        clearTimeout(timeout);
-        this.cb.onStatus?.(`Connected to room ${this.roomCode}!`);
+        if (this.peer !== peer) return;
+        clearTimeout(this._connTimer);
+        this._connTimer = null;
+        this.cb.onStatus?.(`Connected to room ${targetCode}! Syncing lobby...`);
         this.sendToHost({
           type: 'JOIN_REQUEST',
           clientUuid: this.clientUuid,
@@ -166,18 +262,33 @@ export class MultiplayerManager {
       });
       conn.on('data', (msg) => this.handleGuestIncoming(msg));
       conn.on('close', () => {
-        this.cb.onStatus?.('Disconnected from host. Tap Rejoin if needed.');
+        clearTimeout(this._connTimer);
+        this._connTimer = null;
+        this.cb.onStatus?.('Disconnected from host. Tap Join Room to rejoin.');
+        this.cb.onJoinFailed?.();
       });
       conn.on('error', () => {
-        clearTimeout(timeout);
+        clearTimeout(this._connTimer);
+        this._connTimer = null;
+        this.cb.onStatus?.('Could not reach room host.');
         this.cb.onError?.('Could not reach room host.');
+        this.cb.onJoinFailed?.();
       });
     });
 
-    peer.on('error', () => {
-      clearTimeout(timeout);
-      this.transport = 'broadcast';
-      this.startBroadcastGuest(profile);
+    peer.on('error', (err) => {
+      if (this.peer !== peer) return;
+      clearTimeout(this._openTimer);
+      clearTimeout(this._connTimer);
+      this._openTimer = null;
+      this._connTimer = null;
+      const msg =
+        err.type === 'peer-unavailable'
+          ? `Room ${targetCode} not found. Ask the Host to keep Create Online Room open and verify the code.`
+          : `Connection error (${err.type || 'network'}). Please try again.`;
+      this.cb.onStatus?.(msg);
+      this.cb.onError?.(msg);
+      this.cb.onJoinFailed?.();
     });
   }
 
