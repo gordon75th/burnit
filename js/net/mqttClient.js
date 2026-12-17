@@ -248,6 +248,15 @@ export class MqttWsClient {
     }, delay);
   }
 
+  reconnectNow() {
+    if (this.connected || this.closedManually || this.ws) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.connect();
+  }
+
   clearTimers() {
     this.clearPing();
     if (this.reconnectTimer) {

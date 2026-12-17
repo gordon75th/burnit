@@ -1,4 +1,4 @@
-import { MqttWsClient } from './mqttClient.js?v=3';
+import { MqttWsClient } from './mqttClient.js?v=4';
 
 /**
  * Serverless GitHub Pages Multiplayer Manager
@@ -42,9 +42,17 @@ export class MultiplayerManager {
     this.midSeq = 0;
     this.seenMids = new Set();
     this.joined = false;
+    this.receivedViaMqtt = false;
     this._connectTimer = null;
     this._hostReplyTimer = null;
     this._joinRetryTimer = null;
+    this._onResume = () => this.handleNetworkResume();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this._onResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._onResume);
+    }
   }
 
   nextMid() {
@@ -92,7 +100,23 @@ export class MultiplayerManager {
     this.role = null;
     this.roomCode = null;
     this.joined = false;
+    this.receivedViaMqtt = false;
     this.seenMids.clear();
+  }
+
+  ensureConnected() {
+    for (const c of this.clients) {
+      c.reconnectNow?.();
+    }
+  }
+
+  handleNetworkResume() {
+    if (!this.roomCode) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    this.ensureConnected();
+    if (this.role === 'GUEST' && this.joined && this.clients.some((c) => c.connected)) {
+      this.sendToHost({ type: 'STATE_SYNC_REQUEST', clientUuid: this.clientUuid });
+    }
   }
 
   topicsFor(code) {
@@ -149,6 +173,7 @@ export class MultiplayerManager {
         },
         onMessage: (_topic, payloadStr) => {
           if (this.sessionId !== sid) return;
+          this.receivedViaMqtt = true;
           try {
             const msg = JSON.parse(payloadStr);
             if (msg && msg._from !== this.clientUuid) {
@@ -245,6 +270,7 @@ export class MultiplayerManager {
         },
         onMessage: (_topic, payloadStr) => {
           if (this.sessionId !== sid) return;
+          this.receivedViaMqtt = true;
           try {
             const msg = JSON.parse(payloadStr);
             if (msg && msg._from !== this.clientUuid) {
@@ -268,12 +294,13 @@ export class MultiplayerManager {
 
   handleHostIncoming(msg) {
     if (!msg || !this.markSeen(msg._mid)) return;
+    const senderUuid = msg.clientUuid || msg._from;
     if (msg.type === 'JOIN_REQUEST') {
-      this.cb.onPeerJoined?.(msg.clientUuid, msg.profile);
+      this.cb.onPeerJoined?.(senderUuid, msg.profile);
     } else if (msg.type === 'ACTION_INTENT') {
-      this.cb.onActionIntent?.(msg.clientUuid, msg.action);
+      this.cb.onActionIntent?.(senderUuid, msg.action);
     } else if (msg.type === 'STATE_SYNC_REQUEST') {
-      this.cb.onSyncRequest?.(msg.clientUuid);
+      this.cb.onSyncRequest?.(senderUuid);
     }
   }
 
@@ -313,16 +340,32 @@ export class MultiplayerManager {
   }
 
   sendToHost(payload) {
-    if (!this.roomCode) return;
-    const packet = { ...payload, _from: this.clientUuid, _mid: this.nextMid() };
+    if (!this.roomCode) return { sentRemote: false, sentLocal: false };
+    const packet = {
+      ...payload,
+      clientUuid: payload.clientUuid || this.clientUuid,
+      _from: this.clientUuid,
+      _mid: this.nextMid(),
+    };
     const raw = JSON.stringify(packet);
     const { toHost } = this.topicsFor(this.roomCode);
+    let sentRemote = false;
     for (const c of this.clients) {
-      if (c.connected) c.publish(toHost, raw);
+      if (c.connected && c.publish(toHost, raw)) {
+        sentRemote = true;
+      }
     }
+    let sentLocal = false;
     if (this.bc) {
-      try { this.bc.postMessage(packet); } catch {}
+      try {
+        this.bc.postMessage(packet);
+        sentLocal = true;
+      } catch {}
     }
+    if (!sentRemote && this.clients.length > 0) {
+      this.ensureConnected();
+    }
+    return { sentRemote, sentLocal };
   }
 
   broadcastFromHost(payload) {

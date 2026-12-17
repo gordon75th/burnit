@@ -1,4 +1,4 @@
-import { BOARD_SPACES } from '../data/boardData.js?v=3';
+import { BOARD_SPACES } from '../data/boardData.js?v=4';
 
 /**
  * Smart AI Bot controller — executes bot turns smoothly with human-readable delays

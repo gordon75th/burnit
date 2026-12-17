@@ -1,4 +1,4 @@
-import { SECTORS } from '../data/boardData.js?v=3';
+import { SECTORS } from '../data/boardData.js?v=4';
 
 export const MIN_STOCK_PRICE = 80;
 export const MAX_STOCK_PRICE = 2500;

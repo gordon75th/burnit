@@ -1,13 +1,13 @@
-import { BOARD_SPACES, LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js?v=3';
-import { getFallbackLogoSvg } from './data/brandLogos.js?v=3';
-import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js?v=3';
-import { AIBotController } from './engine/aiBot.js?v=3';
-import { MultiplayerManager, generateRoomCode, getClientUuid } from './net/multiplayer.js?v=3';
-import { BoardRenderer, escapeHtml } from './ui/boardRenderer.js?v=3';
-import { MinigameRenderer } from './ui/minigameRenderer.js?v=3';
-import { HudRenderer } from './ui/hudRenderer.js?v=3';
-import { soundFX } from './utils/audio.js?v=3';
-import { drawQRCode } from './utils/qrcode.js?v=3';
+import { BOARD_SPACES, LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js?v=4';
+import { getFallbackLogoSvg } from './data/brandLogos.js?v=4';
+import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js?v=4';
+import { AIBotController } from './engine/aiBot.js?v=4';
+import { MultiplayerManager, generateRoomCode, getClientUuid } from './net/multiplayer.js?v=4';
+import { BoardRenderer, escapeHtml } from './ui/boardRenderer.js?v=4';
+import { MinigameRenderer } from './ui/minigameRenderer.js?v=4';
+import { HudRenderer } from './ui/hudRenderer.js?v=4';
+import { soundFX } from './utils/audio.js?v=4';
+import { drawQRCode } from './utils/qrcode.js?v=4';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -39,7 +39,9 @@ const boardRenderer = new BoardRenderer($('#gameBoard'), engine, {
   onAction: (action, explicitActorId) => dispatchGameAction(action, explicitActorId),
   onTradeClick: () => {
     const curr = engine.getCurrentPlayer();
-    if (curr && !curr.isBot) hudRenderer.showTradeComposer(engine.state, curr);
+    if (curr && !curr.isBot && (!stateUI.localPlayerId || curr.id === stateUI.localPlayerId)) {
+      hudRenderer.showTradeComposer(engine.state, curr);
+    }
   },
   onOpenDonut: () => minigameRenderer.openDonutModal(),
 });
@@ -81,8 +83,10 @@ const net = new MultiplayerManager({
     let slot = stateUI.roster.find((r) => r.peerUuid === clientUuid);
     const alreadyJoined = !!slot;
     if (!slot) {
-      // Replace first AI bot or open human slot (skip slot 0 which belongs to Host)
-      slot = stateUI.roster.find((r, idx) => idx > 0 && !r.peerUuid && r.isBot);
+      // Replace first open human slot or AI bot slot (skip slot 0 which belongs to Host)
+      slot =
+        stateUI.roster.find((r, idx) => idx > 0 && !r.peerUuid && !r.isBot) ||
+        stateUI.roster.find((r, idx) => idx > 0 && !r.peerUuid && r.isBot);
       if (!slot && stateUI.roster.length < 6) {
         const idx = stateUI.roster.length;
         slot = {
@@ -98,12 +102,15 @@ const net = new MultiplayerManager({
         slot.isBot = false;
         slot.peerUuid = clientUuid;
         if (profile?.name) slot.name = profile.name.slice(0, 16);
+      } else if (!engine.state) {
+        net.broadcastFromHost({ type: 'ERROR_MSG', message: 'Room is full (max 6 players).', _to: clientUuid });
+        return;
       }
     }
     if (engine.state) {
       const gp = engine.state.players.find((p) => p.peerId === clientUuid);
       if (gp) {
-        net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
+        net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state, _to: clientUuid });
       } else {
         net.broadcastFromHost({ type: 'ERROR_MSG', message: 'This match has already started!', _to: clientUuid });
       }
@@ -119,7 +126,7 @@ const net = new MultiplayerManager({
     if (stateUI.lobbyMode !== 'CREATE_ONLINE') return;
     if (engine.state) {
       const gp = engine.state.players.find((p) => p.peerId === clientUuid);
-      if (gp) net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
+      if (gp) net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state, _to: clientUuid });
     } else {
       broadcastLobbyState();
     }
@@ -129,8 +136,10 @@ const net = new MultiplayerManager({
     const player = engine.state.players.find((p) => p.peerId === clientUuid);
     if (!player) return;
     const res = engine.dispatch(action, player.id);
-    if (!res.ok && res.error) {
-      net.broadcastFromHost({ type: 'ERROR_MSG', message: res.error, _to: clientUuid });
+    if (!res.ok) {
+      if (res.error) {
+        net.broadcastFromHost({ type: 'ERROR_MSG', message: res.error, _to: clientUuid });
+      }
     } else {
       afterStateMutated();
     }
@@ -156,7 +165,7 @@ const net = new MultiplayerManager({
     const firstEnter = $('#gameScreen').classList.contains('hidden');
     engine.state = remoteState;
     const me = remoteState.players.find((p) => p.peerId === myUuid);
-    stateUI.localPlayerId = me ? me.id : null;
+    stateUI.localPlayerId = me ? me.id : '__SPECTATOR__';
     if (firstEnter) {
       stateUI.lastAnimatedRollId = remoteState.lastRollEvent?.id || 0;
       stateUI.lastShownRentEventId = remoteState.lastRentEvent?.id || 0;
@@ -202,7 +211,14 @@ function dispatchGameAction(action, explicitActorId = null) {
   soundFX.unlock();
   if (boardRenderer.isAnimating) return;
   if (net.role === 'GUEST') {
-    net.sendToHost({ type: 'ACTION_INTENT', action });
+    const { sentRemote } = net.sendToHost({
+      type: 'ACTION_INTENT',
+      clientUuid: net.clientUuid,
+      action,
+    });
+    if (!sentRemote && net.receivedViaMqtt) {
+      showToast('Reconnecting to room... tap again in a moment.');
+    }
     return;
   }
   const actorId = explicitActorId || stateUI.localPlayerId || engine.getCurrentPlayer()?.id;
@@ -508,7 +524,11 @@ function renderRoster() {
   });
   list.querySelectorAll('[data-rtype]').forEach((sel) => {
     sel.onchange = () => {
-      stateUI.roster[Number(sel.dataset.rtype)].isBot = sel.value === 'BOT';
+      const idx = Number(sel.dataset.rtype);
+      stateUI.roster[idx].isBot = sel.value === 'BOT';
+      if (stateUI.roster[idx].isBot) {
+        stateUI.roster[idx].peerUuid = null;
+      }
       broadcastLobbyState();
     };
   });
@@ -538,14 +558,25 @@ function startNewMatch() {
   hudRenderer.closeModal();
   hudRenderer.resetTracking();
 
-  const playersCfg = stateUI.roster.map((r, i) => ({
-    id: `p${i + 1}`,
-    name: (r.name || '').trim() || `Player ${i + 1}`,
-    color: r.color,
-    avatar: r.avatar,
-    isBot: !!r.isBot,
-    peerId: stateUI.lobbyMode === 'CREATE_ONLINE' ? (r.peerUuid || null) : null,
-  }));
+  let filledEmptyHumans = false;
+  const playersCfg = stateUI.roster.map((r, i) => {
+    let isBot = !!r.isBot;
+    if (stateUI.lobbyMode === 'CREATE_ONLINE' && i > 0 && !isBot && !r.peerUuid) {
+      isBot = true;
+      filledEmptyHumans = true;
+    }
+    return {
+      id: `p${i + 1}`,
+      name: (r.name || '').trim() || `Player ${i + 1}`,
+      color: r.color,
+      avatar: r.avatar,
+      isBot,
+      peerId: stateUI.lobbyMode === 'CREATE_ONLINE' ? (r.peerUuid || null) : null,
+    };
+  });
+  if (filledEmptyHumans) {
+    showToast('Unjoined human slot(s) filled by AI Bot.');
+  }
 
   engine.state = GameEngine.createNewGame({
     presetId: stateUI.presetId,
@@ -583,6 +614,7 @@ function returnToLobby() {
   minigameRenderer.closeAll();
   hudRenderer.closeModal();
   hudRenderer.resetTracking();
+  engine.state = null;
   $('#gameScreen').classList.add('hidden');
   $('#lobbyScreen').classList.remove('hidden');
   checkSavedGame();

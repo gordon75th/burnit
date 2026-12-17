@@ -1,7 +1,7 @@
-import { BOARD_SPACES, POWERUP_CARDS, SECTORS } from '../data/boardData.js?v=3';
-import { getSpaceSvg } from '../data/brandLogos.js?v=3';
-import { getPlayerStockValue } from '../engine/stockMarket.js?v=3';
-import { escapeHtml } from './boardRenderer.js?v=3';
+import { BOARD_SPACES, POWERUP_CARDS, SECTORS } from '../data/boardData.js?v=4';
+import { getSpaceSvg } from '../data/brandLogos.js?v=4';
+import { getPlayerStockValue } from '../engine/stockMarket.js?v=4';
+import { escapeHtml } from './boardRenderer.js?v=4';
 
 /**
  * Renders Side/Bottom HUD (Players, Stock Exchange w/ Sparklines, Portfolio & Power-Ups),
@@ -189,7 +189,7 @@ export class HudRenderer {
       ${debtBannerHtml}
       <div class="hud-list">${html}</div>
       <div class="hud-footer-actions">
-        <button class="btn btn-ghost btn-sm" id="hudOpenTradeBtn" ${curr && !curr.isBot && !state.pendingAction ? '' : 'disabled'}>🤝 Propose Trade</button>
+        <button class="btn btn-ghost btn-sm" id="hudOpenTradeBtn" ${curr && !curr.isBot && (!this.lastLocalId || curr.id === this.lastLocalId) && !state.pendingAction ? '' : 'disabled'}>🤝 Propose Trade</button>
       </div>
     `;
     this.els.hudBody.querySelector('#hudOpenTradeBtn')?.addEventListener('click', () => {

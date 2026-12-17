@@ -6,14 +6,14 @@ import {
   POWERUP_CARDS,
   SECTORS,
   getSectorCompanies,
-} from '../data/boardData.js?v=3';
+} from '../data/boardData.js?v=4';
 import {
   createInitialStocks,
   adjustSectorPrice,
   adjustAllSectors,
   tickOrganicMarket,
   getPlayerStockValue,
-} from './stockMarket.js?v=3';
+} from './stockMarket.js?v=4';
 import {
   rollSlotReels,
   evaluateSlots,
@@ -22,7 +22,7 @@ import {
   evaluateRoulette,
   pickBriefcaseOutcome,
   MEMECOIN_SLICES,
-} from './minigames.js?v=3';
+} from './minigames.js?v=4';
 
 export const SAVE_STORAGE_KEY = 'megacorp_monopoly_save_v1';
 
