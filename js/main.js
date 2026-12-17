@@ -75,15 +75,11 @@ const net = new MultiplayerManager({
       btn.textContent = '🔗 Join Room';
     }
   },
-  onRoomCodeConflict: () => {
-    if (stateUI.lobbyMode !== 'CREATE_ONLINE') return;
-    stateUI.roomCode = generateRoomCode();
-    switchLobbyMode('CREATE_ONLINE');
-  },
   onPeerJoined: (clientUuid, profile) => {
     if (stateUI.lobbyMode !== 'CREATE_ONLINE') return;
     // Check if already in roster
     let slot = stateUI.roster.find((r) => r.peerUuid === clientUuid);
+    const alreadyJoined = !!slot;
     if (!slot) {
       // Replace first AI bot or open human slot (skip slot 0 which belongs to Host)
       slot = stateUI.roster.find((r, idx) => idx > 0 && !r.peerUuid && r.isBot);
@@ -106,12 +102,27 @@ const net = new MultiplayerManager({
     }
     if (engine.state) {
       const gp = engine.state.players.find((p) => p.peerId === clientUuid);
-      if (gp) net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
+      if (gp) {
+        net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
+      } else {
+        net.broadcastFromHost({ type: 'ERROR_MSG', message: 'This match has already started!', _to: clientUuid });
+      }
     } else {
       renderRoster();
       broadcastLobbyState();
     }
-    showToast(`${slot?.name || 'A friend'} joined the room!`);
+    if (!alreadyJoined) {
+      showToast(`${slot?.name || 'A friend'} joined the room!`);
+    }
+  },
+  onSyncRequest: (clientUuid) => {
+    if (stateUI.lobbyMode !== 'CREATE_ONLINE') return;
+    if (engine.state) {
+      const gp = engine.state.players.find((p) => p.peerId === clientUuid);
+      if (gp) net.broadcastFromHost({ type: 'GAME_STATE', state: engine.state });
+    } else {
+      broadcastLobbyState();
+    }
   },
   onActionIntent: (clientUuid, action) => {
     if (!engine.state) return;
@@ -119,7 +130,7 @@ const net = new MultiplayerManager({
     if (!player) return;
     const res = engine.dispatch(action, player.id);
     if (!res.ok && res.error) {
-      net.broadcastFromHost({ type: 'ERROR_MSG', message: res.error });
+      net.broadcastFromHost({ type: 'ERROR_MSG', message: res.error, _to: clientUuid });
     } else {
       afterStateMutated();
     }

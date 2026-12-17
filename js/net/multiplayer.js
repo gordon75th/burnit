@@ -1,22 +1,17 @@
+import { MqttWsClient } from './mqttClient.js';
+
 /**
  * Serverless GitHub Pages Multiplayer Manager
- * Primary: PeerJS WebRTC DataChannels (Host-authoritative star topology)
- * Secondary: BroadcastChannel for same-browser multi-tab testing / offline play
+ * Uses dual redundant MQTT-over-WSS relays (EMQX + HiveMQ) for rock-solid
+ * cross-device / cross-NAT / iPad-safe play, plus BroadcastChannel for same-browser tabs.
  */
 
-const PEER_PREFIX = 'megacorp-monopoly-v1-';
-const PEER_FALLBACK_CDN = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
-const PEER_CONFIG = {
-  debug: 1,
-  config: {
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' },
-      { urls: 'stun:stun.cloudflare.com:3478' },
-    ],
-  },
-};
+const TOPIC_PREFIX = 'megacorp/monopoly/v2/';
+const BC_PREFIX = 'megacorp-monopoly-v2-';
+const BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
+];
 
 export function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -36,323 +31,310 @@ export function getClientUuid() {
 
 export class MultiplayerManager {
   constructor(callbacks) {
-    this.cb = callbacks; // { onStatus, onLobbyState, onGameState, onActionIntent, onError, onPeerJoined }
+    // { onStatus, onLobbyState, onGameState, onActionIntent, onError, onPeerJoined, onSyncRequest, onJoinFailed }
+    this.cb = callbacks;
     this.role = null; // 'HOST' | 'GUEST' | null
-    this.transport = 'webrtc'; // 'webrtc' | 'broadcast'
     this.roomCode = null;
-    this.peer = null;
-    this.connections = new Map(); // clientUuid -> conn
-    this.hostConn = null;
+    this.clients = [];
     this.bc = null;
     this.clientUuid = getClientUuid();
+    this.sessionId = 0;
+    this.midSeq = 0;
+    this.seenMids = new Set();
+    this.joined = false;
+    this._connectTimer = null;
+    this._hostReplyTimer = null;
+    this._joinRetryTimer = null;
+  }
+
+  nextMid() {
+    this.midSeq += 1;
+    return `${this.clientUuid}_${this.midSeq}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  markSeen(mid) {
+    if (!mid) return true;
+    if (this.seenMids.has(mid)) return false;
+    this.seenMids.add(mid);
+    if (this.seenMids.size > 250) {
+      const oldest = this.seenMids.values().next().value;
+      this.seenMids.delete(oldest);
+    }
+    return true;
+  }
+
+  clearTimers() {
+    if (this._connectTimer) {
+      clearTimeout(this._connectTimer);
+      this._connectTimer = null;
+    }
+    if (this._hostReplyTimer) {
+      clearTimeout(this._hostReplyTimer);
+      this._hostReplyTimer = null;
+    }
+    if (this._joinRetryTimer) {
+      clearInterval(this._joinRetryTimer);
+      this._joinRetryTimer = null;
+    }
   }
 
   destroy() {
-    if (this._openTimer) {
-      clearTimeout(this._openTimer);
-      this._openTimer = null;
+    this.sessionId += 1;
+    this.clearTimers();
+    for (const c of this.clients) {
+      try { c.close(); } catch {}
     }
-    if (this._connTimer) {
-      clearTimeout(this._connTimer);
-      this._connTimer = null;
-    }
-    for (const conn of this.connections.values()) {
-      try { conn.close(); } catch {}
-    }
-    this.connections.clear();
-    if (this.hostConn) {
-      try { this.hostConn.close(); } catch {}
-      this.hostConn = null;
-    }
-    if (this.peer) {
-      try { this.peer.destroy(); } catch {}
-      this.peer = null;
-    }
+    this.clients = [];
     if (this.bc) {
       try { this.bc.close(); } catch {}
       this.bc = null;
     }
     this.role = null;
     this.roomCode = null;
+    this.joined = false;
+    this.seenMids.clear();
   }
 
-  isPeerJsAvailable() {
-    return typeof window.Peer === 'function';
+  topicsFor(code) {
+    return {
+      toHost: `${TOPIC_PREFIX}${code}/to-host`,
+      fromHost: `${TOPIC_PREFIX}${code}/from-host`,
+    };
   }
 
-  async ensurePeerJsLoaded() {
-    if (this.isPeerJsAvailable()) return true;
-    // Wait briefly in case deferred script is still finishing
-    for (let i = 0; i < 15; i++) {
-      await new Promise((r) => setTimeout(r, 150));
-      if (this.isPeerJsAvailable()) return true;
-      if (window.__peerLoadErr) break;
-    }
-    // Try fallback CDN if primary unpkg script failed or timed out
-    return new Promise((resolve) => {
-      const s = document.createElement('script');
-      s.src = PEER_FALLBACK_CDN;
-      s.async = true;
-      const done = () => resolve(this.isPeerJsAvailable());
-      s.onload = done;
-      s.onerror = done;
-      document.head.appendChild(s);
-    });
+  openBroadcast(code, onMsg) {
+    if (typeof BroadcastChannel === 'undefined') return;
+    try {
+      this.bc = new BroadcastChannel(`${BC_PREFIX}${code}`);
+      this.bc.onmessage = (ev) => {
+        const msg = ev.data;
+        if (msg && msg._from !== this.clientUuid) {
+          onMsg(msg);
+        }
+      };
+    } catch {}
   }
 
-  async createRoom(roomCode, useBroadcast = false) {
+  createRoom(roomCode) {
     this.destroy();
+    const sid = this.sessionId;
+    const code = roomCode.toUpperCase();
     this.role = 'HOST';
-    const targetCode = roomCode.toUpperCase();
-    this.roomCode = targetCode;
+    this.roomCode = code;
+    const { toHost } = this.topicsFor(code);
 
-    if (!useBroadcast) {
-      this.cb.onStatus?.('Loading online multiplayer...');
-      await this.ensurePeerJsLoaded();
-    }
+    this.openBroadcast(code, (msg) => this.handleHostIncoming(msg));
+    this.cb.onStatus?.('Connecting to online relay...');
 
-    if (useBroadcast || !this.isPeerJsAvailable()) {
-      this.transport = 'broadcast';
-      this.startBroadcastHost();
-      return;
-    }
+    let announcedLive = false;
+    this._connectTimer = setTimeout(() => {
+      if (this.sessionId !== sid || announcedLive) return;
+      this.cb.onStatus?.('Could not reach online relay. Check internet or firewall.');
+      this.cb.onError?.('Could not connect to online relay servers.');
+    }, 10000);
 
-    this.transport = 'webrtc';
-    this.cb.onStatus?.('Connecting to online signaling server...');
-    const peerId = `${PEER_PREFIX}${targetCode}`;
-    const peer = new window.Peer(peerId, PEER_CONFIG);
-    this.peer = peer;
-
-    this._openTimer = setTimeout(() => {
-      if (this.peer === peer && !peer.open) {
-        this.cb.onStatus?.('Online signaling timed out. Check internet/adblocker or switch tabs to retry.');
-        this.cb.onError?.('Could not reach online signaling server.');
-        try { peer.destroy(); } catch {}
-        if (this.peer === peer) this.peer = null;
-      }
-    }, 12000);
-
-    peer.on('open', () => {
-      if (this.peer !== peer) return;
-      clearTimeout(this._openTimer);
-      this._openTimer = null;
-      this.cb.onStatus?.(`Room ${targetCode} live! Share link or QR code.`);
-    });
-
-    peer.on('disconnected', () => {
-      if (this.peer === peer && !peer.destroyed) {
-        setTimeout(() => {
-          if (this.peer === peer && !peer.destroyed && peer.disconnected) {
-            try { peer.reconnect(); } catch {}
+    BROKERS.forEach((url, idx) => {
+      const client = new MqttWsClient(url, {
+        clientId: `mc_h_${code}_${this.clientUuid.slice(-6)}_${idx}`,
+        onConnect: () => {
+          if (this.sessionId !== sid) return;
+          if (!announcedLive) {
+            announcedLive = true;
+            if (this._connectTimer) {
+              clearTimeout(this._connectTimer);
+              this._connectTimer = null;
+            }
+            this.cb.onStatus?.(`Room ${code} live! Share link or QR code.`);
           }
-        }, 1000);
-      }
-    });
-
-    peer.on('connection', (conn) => {
-      conn.on('data', (msg) => this.handleHostIncoming(msg, conn));
-      conn.on('close', () => {
-        for (const [cid, c] of this.connections.entries()) {
-          if (c === conn) this.connections.delete(cid);
-        }
+        },
+        onMessage: (_topic, payloadStr) => {
+          if (this.sessionId !== sid) return;
+          try {
+            const msg = JSON.parse(payloadStr);
+            if (msg && msg._from !== this.clientUuid) {
+              this.handleHostIncoming(msg);
+            }
+          } catch {}
+        },
+        onDisconnect: () => {
+          if (this.sessionId !== sid) return;
+          const anyUp = this.clients.some((c) => c.connected);
+          if (!anyUp) {
+            this.cb.onStatus?.(`Reconnecting room ${code}...`);
+          }
+        },
       });
-    });
-
-    peer.on('error', (err) => {
-      if (this.peer !== peer) return;
-      clearTimeout(this._openTimer);
-      this._openTimer = null;
-      if (err.type === 'unavailable-id') {
-        this.cb.onError?.('Room code was taken — generating a new code...');
-        this.cb.onRoomCodeConflict?.();
-      } else {
-        this.cb.onStatus?.(`Online room error (${err.type || 'network'}).`);
-        this.cb.onError?.(`Could not create online room (${err.type || 'network'}).`);
-      }
+      client.subscribe(toHost);
+      client.connect();
+      this.clients.push(client);
     });
   }
 
-  startBroadcastHost() {
-    if (typeof BroadcastChannel === 'undefined') {
-      this.cb.onStatus?.('Online multiplayer unavailable (PeerJS blocked or offline).');
-      return;
-    }
-    this.bc = new BroadcastChannel(`${PEER_PREFIX}${this.roomCode}`);
-    this.bc.onmessage = (ev) => {
-      const msg = ev.data;
-      if (msg && msg._from !== this.clientUuid) {
-        this.handleHostIncoming(msg, null);
-      }
-    };
-    this.cb.onStatus?.(`Same-Browser Tab Sync only (${this.roomCode}) — PeerJS was blocked/offline.`);
-  }
-
-  async joinRoom(roomCode, profile, useBroadcast = false) {
+  joinRoom(roomCode, profile) {
     this.destroy();
+    const sid = this.sessionId;
+    const code = roomCode.toUpperCase();
     this.role = 'GUEST';
-    const targetCode = roomCode.toUpperCase();
-    this.roomCode = targetCode;
+    this.roomCode = code;
+    this.joined = false;
+    const { fromHost } = this.topicsFor(code);
 
-    if (!useBroadcast) {
-      this.cb.onStatus?.('Loading online multiplayer...');
-      await this.ensurePeerJsLoaded();
-    }
+    this.openBroadcast(code, (msg) => this.handleGuestIncoming(msg));
+    this.cb.onStatus?.(`Connecting to room ${code}...`);
 
-    if (useBroadcast) {
-      this.transport = 'broadcast';
-      this.startBroadcastGuest(profile);
-      return;
-    }
+    let anyConnected = false;
 
-    if (!this.isPeerJsAvailable()) {
-      const msg = 'Online multiplayer library (PeerJS) could not load. Disable adblocker or check internet.';
-      this.cb.onStatus?.(msg);
-      this.cb.onError?.(msg);
-      this.cb.onJoinFailed?.();
-      return;
-    }
-
-    this.transport = 'webrtc';
-    this.cb.onStatus?.(`Joining room ${targetCode}...`);
-    const peer = new window.Peer(undefined, PEER_CONFIG);
-    this.peer = peer;
-
-    this._openTimer = setTimeout(() => {
-      if (this.peer === peer && !peer.open) {
-        const msg = 'Signaling server timed out. Check your connection and try again.';
-        this.cb.onStatus?.(msg);
-        this.cb.onError?.(msg);
-        this.cb.onJoinFailed?.();
-        try { peer.destroy(); } catch {}
-        if (this.peer === peer) this.peer = null;
-      }
-    }, 12000);
-
-    peer.on('open', () => {
-      if (this.peer !== peer) return;
-      clearTimeout(this._openTimer);
-      this._openTimer = null;
-      this.cb.onStatus?.(`Connecting to host ${targetCode}...`);
-
-      const conn = peer.connect(`${PEER_PREFIX}${targetCode}`, { reliable: true });
-      this.hostConn = conn;
-
-      this._connTimer = setTimeout(() => {
-        if (this.peer === peer && (!conn.open)) {
-          const msg = `Timed out connecting to room ${targetCode}. Ask host to keep Create Online Room open, or check firewall/NAT.`;
-          this.cb.onStatus?.(msg);
-          this.cb.onError?.(msg);
-          this.cb.onJoinFailed?.();
-          try { conn.close(); } catch {}
-          try { peer.destroy(); } catch {}
-          if (this.peer === peer) this.peer = null;
-        }
-      }, 15000);
-
-      conn.on('open', () => {
-        if (this.peer !== peer) return;
-        clearTimeout(this._connTimer);
-        this._connTimer = null;
-        this.cb.onStatus?.(`Connected to room ${targetCode}! Syncing lobby...`);
-        this.sendToHost({
-          type: 'JOIN_REQUEST',
-          clientUuid: this.clientUuid,
-          profile,
-        });
+    const sendJoin = () => {
+      if (this.sessionId !== sid || this.joined) return;
+      this.sendToHost({
+        type: 'JOIN_REQUEST',
+        clientUuid: this.clientUuid,
+        profile,
       });
-      conn.on('data', (msg) => this.handleGuestIncoming(msg));
-      conn.on('close', () => {
-        clearTimeout(this._connTimer);
-        this._connTimer = null;
-        this.cb.onStatus?.('Disconnected from host. Tap Join Room to rejoin.');
-        this.cb.onJoinFailed?.();
-      });
-      conn.on('error', () => {
-        clearTimeout(this._connTimer);
-        this._connTimer = null;
-        this.cb.onStatus?.('Could not reach room host.');
-        this.cb.onError?.('Could not reach room host.');
-        this.cb.onJoinFailed?.();
-      });
-    });
-
-    peer.on('error', (err) => {
-      if (this.peer !== peer) return;
-      clearTimeout(this._openTimer);
-      clearTimeout(this._connTimer);
-      this._openTimer = null;
-      this._connTimer = null;
-      const msg =
-        err.type === 'peer-unavailable'
-          ? `Room ${targetCode} not found. Ask the Host to keep Create Online Room open and verify the code.`
-          : `Connection error (${err.type || 'network'}). Please try again.`;
-      this.cb.onStatus?.(msg);
-      this.cb.onError?.(msg);
-      this.cb.onJoinFailed?.();
-    });
-  }
-
-  startBroadcastGuest(profile) {
-    if (typeof BroadcastChannel === 'undefined') {
-      this.cb.onError?.('Cannot join online room while offline.');
-      return;
-    }
-    this.bc = new BroadcastChannel(`${PEER_PREFIX}${this.roomCode}`);
-    this.bc.onmessage = (ev) => {
-      const msg = ev.data;
-      if (msg && msg._from !== this.clientUuid) {
-        this.handleGuestIncoming(msg);
-      }
     };
-    this.cb.onStatus?.(`Connected via Same-Browser Tab Sync (${this.roomCode}).`);
-    this.sendToHost({
-      type: 'JOIN_REQUEST',
-      clientUuid: this.clientUuid,
-      profile,
+
+    this._connectTimer = setTimeout(() => {
+      if (this.sessionId !== sid || anyConnected || this.joined) return;
+      const msg = 'Could not reach online relay. Check your internet connection or firewall.';
+      this.cb.onStatus?.(msg);
+      this.cb.onError?.(msg);
+      this.cb.onJoinFailed?.();
+      this.destroy();
+    }, 10000);
+
+    BROKERS.forEach((url, idx) => {
+      const client = new MqttWsClient(url, {
+        clientId: `mc_g_${code}_${this.clientUuid.slice(-6)}_${idx}`,
+        onConnect: () => {
+          if (this.sessionId !== sid) return;
+          const firstConnect = !anyConnected;
+          anyConnected = true;
+
+          if (this._connectTimer) {
+            clearTimeout(this._connectTimer);
+            this._connectTimer = null;
+          }
+
+          if (this.joined) {
+            setTimeout(() => {
+              if (this.sessionId === sid) {
+                this.sendToHost({ type: 'STATE_SYNC_REQUEST', clientUuid: this.clientUuid });
+              }
+            }, 150);
+            return;
+          }
+
+          if (firstConnect) {
+            this.cb.onStatus?.(`Finding room ${code}...`);
+            if (!this._hostReplyTimer) {
+              this._hostReplyTimer = setTimeout(() => {
+                if (this.sessionId !== sid || this.joined) return;
+                const msg = `Room ${code} did not respond. Ask the Host to keep Create Online Room open and verify the code.`;
+                this.cb.onStatus?.(msg);
+                this.cb.onError?.(msg);
+                this.cb.onJoinFailed?.();
+                this.destroy();
+              }, 12000);
+            }
+            if (!this._joinRetryTimer) {
+              this._joinRetryTimer = setInterval(sendJoin, 2000);
+            }
+          }
+
+          setTimeout(sendJoin, 150);
+        },
+        onMessage: (_topic, payloadStr) => {
+          if (this.sessionId !== sid) return;
+          try {
+            const msg = JSON.parse(payloadStr);
+            if (msg && msg._from !== this.clientUuid) {
+              this.handleGuestIncoming(msg);
+            }
+          } catch {}
+        },
+        onDisconnect: () => {
+          if (this.sessionId !== sid) return;
+          const anyUp = this.clients.some((c) => c.connected);
+          if (!anyUp && this.joined) {
+            this.cb.onStatus?.('Reconnecting to room...');
+          }
+        },
+      });
+      client.subscribe(fromHost);
+      client.connect();
+      this.clients.push(client);
     });
   }
 
-  handleHostIncoming(msg, conn) {
-    if (!msg) return;
+  handleHostIncoming(msg) {
+    if (!msg || !this.markSeen(msg._mid)) return;
     if (msg.type === 'JOIN_REQUEST') {
-      if (conn) this.connections.set(msg.clientUuid, conn);
       this.cb.onPeerJoined?.(msg.clientUuid, msg.profile);
-      return;
-    }
-    if (msg.type === 'ACTION_INTENT') {
+    } else if (msg.type === 'ACTION_INTENT') {
       this.cb.onActionIntent?.(msg.clientUuid, msg.action);
+    } else if (msg.type === 'STATE_SYNC_REQUEST') {
+      this.cb.onSyncRequest?.(msg.clientUuid);
     }
   }
 
   handleGuestIncoming(msg) {
     if (!msg) return;
+    if (msg._to && msg._to !== this.clientUuid) return;
+    if (!this.markSeen(msg._mid)) return;
+
+    if (msg.type === 'LOBBY_STATE' || msg.type === 'GAME_STATE') {
+      this.joined = true;
+      if (this._connectTimer) {
+        clearTimeout(this._connectTimer);
+        this._connectTimer = null;
+      }
+      if (this._hostReplyTimer) {
+        clearTimeout(this._hostReplyTimer);
+        this._hostReplyTimer = null;
+      }
+      if (this._joinRetryTimer) {
+        clearInterval(this._joinRetryTimer);
+        this._joinRetryTimer = null;
+      }
+    }
+
     if (msg.type === 'LOBBY_STATE') {
       this.cb.onLobbyState?.(msg.lobby, this.clientUuid);
     } else if (msg.type === 'GAME_STATE') {
       this.cb.onGameState?.(msg.state, this.clientUuid);
     } else if (msg.type === 'ERROR_MSG') {
       this.cb.onError?.(msg.message);
+      if (!this.joined) {
+        this.cb.onStatus?.(msg.message);
+        this.cb.onJoinFailed?.();
+        this.destroy();
+      }
     }
   }
 
   sendToHost(payload) {
-    const packet = { ...payload, _from: this.clientUuid };
-    if (this.transport === 'broadcast' && this.bc) {
-      this.bc.postMessage(packet);
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send(packet);
+    if (!this.roomCode) return;
+    const packet = { ...payload, _from: this.clientUuid, _mid: this.nextMid() };
+    const raw = JSON.stringify(packet);
+    const { toHost } = this.topicsFor(this.roomCode);
+    for (const c of this.clients) {
+      if (c.connected) c.publish(toHost, raw);
+    }
+    if (this.bc) {
+      try { this.bc.postMessage(packet); } catch {}
     }
   }
 
   broadcastFromHost(payload) {
-    const packet = { ...payload, _from: this.clientUuid };
-    if (this.transport === 'broadcast' && this.bc) {
-      this.bc.postMessage(packet);
+    if (!this.roomCode) return;
+    const packet = { ...payload, _from: this.clientUuid, _mid: this.nextMid() };
+    const raw = JSON.stringify(packet);
+    const { fromHost } = this.topicsFor(this.roomCode);
+    for (const c of this.clients) {
+      if (c.connected) c.publish(fromHost, raw);
     }
-    for (const conn of this.connections.values()) {
-      if (conn.open) {
-        try { conn.send(packet); } catch {}
-      }
+    if (this.bc) {
+      try { this.bc.postMessage(packet); } catch {}
     }
   }
 }
