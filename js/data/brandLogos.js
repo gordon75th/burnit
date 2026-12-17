@@ -5,82 +5,97 @@
 
 export const BRAND_LOGOS = {
   // === CORNERS ===
-  corner_go: `<svg viewBox="0 0 64 64" class="tile-svg corner-svg">
-    <rect x="6" y="10" width="52" height="44" rx="8" fill="#16a34a" stroke="#14532d" stroke-width="2.5"/>
-    <path d="M16 40 L44 20 M44 20 L34 19 M44 20 L42 30" stroke="#fef08a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-    <text x="32" y="47" text-anchor="middle" font-size="15" font-weight="900" fill="#ffffff" font-family="system-ui,sans-serif">GO</text>
+  corner_go: `<svg viewBox="0 0 80 80" class="tile-svg corner-svg">
+    <text x="40" y="16" text-anchor="middle" font-size="6.4" font-weight="800" fill="#111" font-family="Montserrat,sans-serif" letter-spacing="0.3">COLLECT $2,000</text>
+    <text x="40" y="24" text-anchor="middle" font-size="6.2" font-weight="800" fill="#111" font-family="Montserrat,sans-serif" letter-spacing="0.2">SALARY AS YOU PASS</text>
+    <text x="40" y="51" text-anchor="middle" font-size="28" font-weight="700" fill="#d92323" stroke="#111" stroke-width="1.2" font-family="Oswald,sans-serif" letter-spacing="1">GO</text>
+    <polygon points="14,62 54,62 54,57 68,65 54,73 54,68 14,68" fill="#d92323" stroke="#111" stroke-width="1.6" stroke-linejoin="miter"/>
   </svg>`,
 
-  corner_jail: `<svg viewBox="0 0 64 64" class="tile-svg corner-svg">
-    <rect x="8" y="8" width="48" height="48" rx="6" fill="#fef3c7" stroke="#78350f" stroke-width="2.5"/>
-    <line x1="18" y1="8" x2="18" y2="56" stroke="#475569" stroke-width="3.5"/>
-    <line x1="28" y1="8" x2="28" y2="56" stroke="#475569" stroke-width="3.5"/>
-    <line x1="38" y1="8" x2="38" y2="56" stroke="#475569" stroke-width="3.5"/>
-    <line x1="48" y1="8" x2="48" y2="56" stroke="#475569" stroke-width="3.5"/>
-    <circle cx="44" cy="22" r="10" fill="#f59e0b" stroke="#78350f" stroke-width="1.5"/>
-    <circle cx="44" cy="22" r="8" fill="#f472b6"/>
-    <circle cx="44" cy="22" r="3" fill="#fef3c7"/>
-    <circle cx="41" cy="18" r="1" fill="#fff"/>
-    <circle cx="47" cy="20" r="1" fill="#fef08a"/>
-    <circle cx="43" cy="26" r="1" fill="#38bdf8"/>
-    <circle cx="20" cy="42" r="6" fill="none" stroke="#1e293b" stroke-width="2.5"/>
-    <circle cx="31" cy="45" r="6" fill="none" stroke="#1e293b" stroke-width="2.5"/>
+  corner_jail: `<svg viewBox="0 0 80 80" class="tile-svg corner-svg">
+    <rect x="2" y="2" width="52" height="52" fill="#f27d26" stroke="#111" stroke-width="1.8"/>
+    <g transform="rotate(-45 28 28)">
+      <rect x="13" y="12" width="30" height="32" fill="#ffffff" stroke="#111" stroke-width="1.6"/>
+      <circle cx="28" cy="23" r="6" fill="#111"/>
+      <path d="M18 43 C18 33 38 33 38 43 Z" fill="#111"/>
+      <line x1="19" y1="12" x2="19" y2="44" stroke="#111" stroke-width="2.2"/>
+      <line x1="25" y1="12" x2="25" y2="44" stroke="#111" stroke-width="2.2"/>
+      <line x1="31" y1="12" x2="31" y2="44" stroke="#111" stroke-width="2.2"/>
+      <line x1="37" y1="12" x2="37" y2="44" stroke="#111" stroke-width="2.2"/>
+      <text x="28" y="9" text-anchor="middle" font-size="6.5" font-weight="700" fill="#111" font-family="Oswald,sans-serif">IN</text>
+      <text x="28" y="51" text-anchor="middle" font-size="6.5" font-weight="700" fill="#111" font-family="Oswald,sans-serif">JAIL</text>
+    </g>
+    <text x="67" y="28" text-anchor="middle" font-size="8.5" font-weight="700" fill="#111" font-family="Oswald,sans-serif" transform="rotate(90 67 28)">JUST</text>
+    <text x="28" y="71" text-anchor="middle" font-size="8.5" font-weight="700" fill="#111" font-family="Oswald,sans-serif">VISITING</text>
   </svg>`,
 
-  corner_casino: `<svg viewBox="0 0 64 64" class="tile-svg corner-svg">
-    <rect x="10" y="14" width="40" height="40" rx="6" fill="#dc2626" stroke="#7f1d1d" stroke-width="2.5"/>
-    <rect x="15" y="21" width="30" height="16" rx="3" fill="#fef9c3" stroke="#92400e" stroke-width="1.5"/>
-    <line x1="25" y1="21" x2="25" y2="37" stroke="#cbd5e1" stroke-width="1.5"/>
-    <line x1="35" y1="21" x2="35" y2="37" stroke="#cbd5e1" stroke-width="1.5"/>
-    <text x="20" y="33" text-anchor="middle" font-size="11" font-weight="900" fill="#dc2626">7</text>
-    <text x="30" y="33" text-anchor="middle" font-size="11" font-weight="900" fill="#dc2626">7</text>
-    <text x="40" y="33" text-anchor="middle" font-size="11" font-weight="900" fill="#dc2626">7</text>
-    <path d="M50 32 L56 32 L56 18" stroke="#475569" stroke-width="3" fill="none" stroke-linecap="round"/>
-    <circle cx="56" cy="16" r="4.5" fill="#ef4444" stroke="#7f1d1d" stroke-width="1.5"/>
-    <rect x="17" y="42" width="26" height="7" rx="2" fill="#f59e0b"/>
+  corner_casino: `<svg viewBox="0 0 80 80" class="tile-svg corner-svg">
+    <rect x="12" y="14" width="46" height="44" fill="#d92323" stroke="#111" stroke-width="2"/>
+    <rect x="18" y="22" width="34" height="17" fill="#faf8f0" stroke="#111" stroke-width="1.6"/>
+    <line x1="29" y1="22" x2="29" y2="39" stroke="#111" stroke-width="1.4"/>
+    <line x1="41" y1="22" x2="41" y2="39" stroke="#111" stroke-width="1.4"/>
+    <text x="23.5" y="34.5" text-anchor="middle" font-size="12" font-weight="700" fill="#d92323" font-family="Oswald,sans-serif">7</text>
+    <text x="35" y="34.5" text-anchor="middle" font-size="12" font-weight="700" fill="#111" font-family="Oswald,sans-serif">7</text>
+    <text x="46.5" y="34.5" text-anchor="middle" font-size="12" font-weight="700" fill="#d92323" font-family="Oswald,sans-serif">7</text>
+    <rect x="20" y="44" width="30" height="8" fill="#f7e24b" stroke="#111" stroke-width="1.4"/>
+    <polyline points="58,36 67,36 67,18" fill="none" stroke="#111" stroke-width="2.6" stroke-linecap="square"/>
+    <circle cx="67" cy="15" r="4.5" fill="#d92323" stroke="#111" stroke-width="1.6"/>
+    <text x="40" y="72" text-anchor="middle" font-size="8.5" font-weight="700" fill="#111" font-family="Oswald,sans-serif">CASINO</text>
   </svg>`,
 
-  corner_go_jail: `<svg viewBox="0 0 64 64" class="tile-svg corner-svg">
-    <circle cx="28" cy="24" r="11" fill="#fde68a" stroke="#1e293b" stroke-width="2"/>
-    <path d="M16 18 L40 18 L36 10 L20 10 Z" fill="#1d4ed8" stroke="#1e293b" stroke-width="2"/>
-    <rect x="25" y="12" width="6" height="4" rx="1" fill="#fbbf24"/>
-    <path d="M14 54 C14 40 42 40 42 54 Z" fill="#1d4ed8" stroke="#1e293b" stroke-width="2"/>
-    <path d="M40 38 L56 32" stroke="#fde68a" stroke-width="6" stroke-linecap="round"/>
-    <circle cx="24" cy="23" r="1.7" fill="#1e293b"/>
-    <circle cx="32" cy="23" r="1.7" fill="#1e293b"/>
-    <path d="M24 29 Q28 27 32 29" stroke="#1e293b" stroke-width="2" fill="none"/>
+  corner_go_jail: `<svg viewBox="0 0 80 80" class="tile-svg corner-svg">
+    <text x="40" y="13" text-anchor="middle" font-size="8.5" font-weight="700" fill="#111" font-family="Oswald,sans-serif">GO TO</text>
+    <polygon points="24,25 56,25 51,16 29,16" fill="#15459e" stroke="#111" stroke-width="1.6"/>
+    <rect x="36" y="18" width="8" height="4" fill="#f7e24b" stroke="#111" stroke-width="1"/>
+    <circle cx="40" cy="33" r="8.5" fill="#ffffff" stroke="#111" stroke-width="1.8"/>
+    <circle cx="37" cy="32" r="1.4" fill="#111"/>
+    <circle cx="43" cy="32" r="1.4" fill="#111"/>
+    <path d="M36 37 H44" stroke="#111" stroke-width="1.6"/>
+    <path d="M23 58 L27 43 H53 L57 58 Z" fill="#15459e" stroke="#111" stroke-width="1.8"/>
+    <circle cx="33" cy="54" r="5" fill="none" stroke="#111" stroke-width="2"/>
+    <circle cx="47" cy="54" r="5" fill="none" stroke="#111" stroke-width="2"/>
+    <line x1="38" y1="54" x2="42" y2="54" stroke="#111" stroke-width="2"/>
+    <text x="40" y="72" text-anchor="middle" font-size="8.5" font-weight="700" fill="#d92323" font-family="Oswald,sans-serif">JAIL</text>
   </svg>`,
 
   // === SPECIAL TILES ===
   news: `<svg viewBox="0 0 64 64" class="tile-svg">
-    <text x="32" y="48" text-anchor="middle" font-size="46" font-weight="900" fill="#2563eb" font-family="Georgia,serif">?</text>
+    <path d="M20 22 C20 12 44 12 44 23 C44 30 35 32 35 39 H28 C28 29 36 28 36 22 C36 18 28 18 28 23 Z" fill="currentColor" stroke="#111" stroke-width="1.8" stroke-linejoin="miter"/>
+    <rect x="28" y="44" width="7" height="7" fill="currentColor" stroke="#111" stroke-width="1.8"/>
   </svg>`,
 
   minigame_tax: `<svg viewBox="0 0 64 64" class="tile-svg">
-    <rect x="14" y="10" width="36" height="44" rx="4" fill="#fff1f2" stroke="#be123c" stroke-width="2.5"/>
-    <line x1="21" y1="22" x2="43" y2="22" stroke="#be123c" stroke-width="2.5"/>
-    <line x1="21" y1="30" x2="39" y2="30" stroke="#fb7185" stroke-width="2.5"/>
-    <text x="32" y="47" text-anchor="middle" font-size="14" font-weight="900" fill="#be123c" font-family="system-ui,sans-serif">TAX</text>
+    <rect x="13" y="10" width="38" height="44" fill="#faf8f0" stroke="#111" stroke-width="2"/>
+    <line x1="20" y1="20" x2="44" y2="20" stroke="#111" stroke-width="2"/>
+    <line x1="20" y1="27" x2="40" y2="27" stroke="#111" stroke-width="1.8"/>
+    <rect x="18" y="34" width="28" height="14" fill="#d92323" stroke="#111" stroke-width="1.6"/>
+    <text x="32" y="45" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff" font-family="Oswald,sans-serif" letter-spacing="1">TAX</text>
   </svg>`,
 
   minigame_briefcase: `<svg viewBox="0 0 64 64" class="tile-svg">
-    <path d="M24 18 V12 H40 V18" fill="none" stroke="#92400e" stroke-width="3.5" stroke-linecap="round"/>
-    <rect x="10" y="18" width="44" height="34" rx="5" fill="#d97706" stroke="#78350f" stroke-width="2.5"/>
-    <rect x="10" y="30" width="44" height="4" fill="#92400e"/>
-    <rect x="28" y="27" width="8" height="10" rx="2" fill="#fef08a" stroke="#78350f" stroke-width="1.5"/>
-    <text x="32" y="47" text-anchor="middle" font-size="11" font-weight="900" fill="#fef3c7">MYSTERY</text>
+    <path d="M24 20 V13 H40 V20" fill="none" stroke="#111" stroke-width="3" stroke-linecap="square"/>
+    <rect x="10" y="20" width="44" height="32" fill="#f27d26" stroke="#111" stroke-width="2"/>
+    <line x1="10" y1="32" x2="54" y2="32" stroke="#111" stroke-width="2"/>
+    <rect x="27" y="28" width="10" height="9" fill="#f7e24b" stroke="#111" stroke-width="1.6"/>
+    <text x="32" y="47" text-anchor="middle" font-size="8.5" font-weight="700" fill="#111" font-family="Oswald,sans-serif">CASE</text>
   </svg>`,
 
   minigame_memecoin: `<svg viewBox="0 0 64 64" class="tile-svg">
-    <circle cx="32" cy="32" r="22" fill="#facc15" stroke="#a16207" stroke-width="3"/>
-    <circle cx="32" cy="32" r="17" fill="#fef08a" stroke="#ca8a04" stroke-width="1.5"/>
-    <text x="32" y="39" text-anchor="middle" font-size="22" font-weight="900" fill="#854d0e" font-family="system-ui,sans-serif">Ð</text>
+    <circle cx="32" cy="32" r="22" fill="#f7e24b" stroke="#111" stroke-width="2.2"/>
+    <circle cx="32" cy="32" r="16" fill="#faf8f0" stroke="#111" stroke-width="1.6"/>
+    <line x1="32" y1="10" x2="32" y2="54" stroke="#111" stroke-width="1.2"/>
+    <line x1="10" y1="32" x2="54" y2="32" stroke="#111" stroke-width="1.2"/>
+    <circle cx="32" cy="32" r="7" fill="#d92323" stroke="#111" stroke-width="1.5"/>
+    <polygon points="32,6 28,13 36,13" fill="#d92323" stroke="#111" stroke-width="1.2"/>
   </svg>`,
 
   minigame_hacker: `<svg viewBox="0 0 64 64" class="tile-svg">
-    <rect x="10" y="14" width="44" height="32" rx="4" fill="#0f172a" stroke="#22c55e" stroke-width="2.5"/>
-    <text x="32" y="34" text-anchor="middle" font-size="14" font-weight="900" fill="#4ade80" font-family="monospace">&gt;_HACK</text>
-    <path d="M22 52 H42" stroke="#334155" stroke-width="4" stroke-linecap="round"/>
+    <rect x="9" y="13" width="46" height="32" fill="#111111" stroke="#111" stroke-width="2"/>
+    <rect x="13" y="17" width="38" height="24" fill="#1e3a28" stroke="#4ade80" stroke-width="1.4"/>
+    <polyline points="19,25 26,29 19,33" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="square"/>
+    <line x1="29" y1="33" x2="41" y2="33" stroke="#4ade80" stroke-width="2.4"/>
+    <rect x="26" y="45" width="12" height="4" fill="#111"/>
+    <rect x="18" y="49" width="28" height="3.5" fill="#111"/>
   </svg>`,
 
   // === COMPANIES ===
@@ -321,7 +336,10 @@ export function getSpaceSvg(space) {
     case 'CORNER_JAIL': return BRAND_LOGOS.corner_jail;
     case 'CORNER_CASINO': return BRAND_LOGOS.corner_casino;
     case 'CORNER_GO_JAIL': return BRAND_LOGOS.corner_go_jail;
-    case 'NEWS': return BRAND_LOGOS.news;
+    case 'NEWS': {
+      const ink = space.id === 2 ? '#1d4ed8' : space.id === 26 ? '#d92323' : space.id === 35 ? '#f27d26' : '#b81d7a';
+      return `<span class="news-ink" style="color:${ink};display:contents">${BRAND_LOGOS.news}</span>`;
+    }
     case 'MINIGAME_TAX': return BRAND_LOGOS.minigame_tax;
     case 'MINIGAME_BRIEFCASE': return BRAND_LOGOS.minigame_briefcase;
     case 'MINIGAME_MEMECOIN': return BRAND_LOGOS.minigame_memecoin;

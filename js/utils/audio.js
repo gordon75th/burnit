@@ -1,12 +1,25 @@
 /**
  * Lightweight Web Audio API sound synthesizer — zero external audio files.
- * Auto-unlocks on first user gesture; toggleable via mute setting.
+ * Auto-unlocks on first user gesture; supports persistent volume & mute settings.
  */
+
+const VOL_STORAGE_KEY = 'megacorp_audio_vol';
+const MUTE_STORAGE_KEY = 'megacorp_audio_muted';
+const PLINKO_PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 987.77, 1046.5, 1174.66];
 
 class SoundFX {
   constructor() {
     this.ctx = null;
+    this.volume = 0.75;
     this.muted = false;
+    try {
+      const savedVol = localStorage.getItem(VOL_STORAGE_KEY);
+      if (savedVol !== null) {
+        const parsed = Number(savedVol);
+        if (Number.isFinite(parsed)) this.volume = Math.max(0, Math.min(1, parsed));
+      }
+      this.muted = localStorage.getItem(MUTE_STORAGE_KEY) === '1';
+    } catch {}
   }
 
   unlock() {
@@ -21,10 +34,27 @@ class SoundFX {
 
   setMuted(muted) {
     this.muted = !!muted;
+    try {
+      localStorage.setItem(MUTE_STORAGE_KEY, this.muted ? '1' : '0');
+    } catch {}
+  }
+
+  setVolume(vol) {
+    const clean = Math.max(0, Math.min(1, Number(vol) || 0));
+    this.volume = clean;
+    if (clean > 0 && this.muted) {
+      this.setMuted(false);
+    } else if (clean === 0 && !this.muted) {
+      this.setMuted(true);
+    }
+    try {
+      localStorage.setItem(VOL_STORAGE_KEY, String(clean));
+    } catch {}
   }
 
   tone(freq, duration = 0.1, type = 'sine', vol = 0.12, delay = 0) {
-    if (this.muted) return;
+    if (this.muted || this.volume <= 0) return;
+    const scaledVol = Math.max(0.002, vol * this.volume);
     try {
       this.unlock();
       if (!this.ctx) return;
@@ -34,7 +64,7 @@ class SoundFX {
       osc.type = type;
       osc.frequency.setValueAtTime(freq, t);
       gain.gain.setValueAtTime(0.001, t);
-      gain.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(scaledVol, t + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
       osc.connect(gain);
       gain.connect(this.ctx.destination);
@@ -68,6 +98,64 @@ class SoundFX {
 
   slotTick() {
     this.tone(680, 0.035, 'square', 0.05);
+  }
+
+  plinkoPeg(row = 0) {
+    const freq = PLINKO_PENTATONIC[Math.max(0, Math.min(PLINKO_PENTATONIC.length - 1, row))];
+    this.tone(freq, 0.07, 'sine', 0.08);
+  }
+
+  cardFlip() {
+    this.tone(420, 0.035, 'triangle', 0.08, 0);
+    this.tone(640, 0.045, 'triangle', 0.07, 0.025);
+  }
+
+  timerTick(urgent = false) {
+    if (urgent) {
+      this.tone(980, 0.06, 'triangle', 0.09, 0);
+    } else {
+      this.tone(740, 0.04, 'sine', 0.055, 0);
+    }
+  }
+
+  auctionBid() {
+    this.tone(587.33, 0.07, 'triangle', 0.09, 0);
+    this.tone(880, 0.11, 'triangle', 0.1, 0.05);
+  }
+
+  auctionWon() {
+    this.tone(220, 0.12, 'triangle', 0.13, 0);
+    this.tone(523.25, 0.11, 'triangle', 0.11, 0.08);
+    this.tone(659.25, 0.11, 'triangle', 0.11, 0.15);
+    this.tone(1046.5, 0.2, 'triangle', 0.13, 0.22);
+  }
+
+  loan() {
+    this.tone(440, 0.08, 'sine', 0.09, 0);
+    this.tone(554.37, 0.11, 'sine', 0.1, 0.06);
+  }
+
+  eventAlert() {
+    this.tone(587.33, 0.1, 'triangle', 0.11, 0);
+    this.tone(783.99, 0.1, 'triangle', 0.11, 0.08);
+    this.tone(1046.5, 0.22, 'triangle', 0.13, 0.16);
+  }
+
+  milestone() {
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+      this.tone(f, 0.16, 'sine', 0.11, idx * 0.055);
+    });
+  }
+
+  tradeOffer() {
+    this.tone(659.25, 0.08, 'sine', 0.09, 0);
+    this.tone(880, 0.13, 'sine', 0.1, 0.08);
+  }
+
+  bankrupt() {
+    this.tone(329.63, 0.16, 'sawtooth', 0.1, 0);
+    this.tone(261.63, 0.18, 'sawtooth', 0.1, 0.14);
+    this.tone(196.0, 0.3, 'sawtooth', 0.11, 0.28);
   }
 
   jackpot() {

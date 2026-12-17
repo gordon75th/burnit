@@ -1,4 +1,4 @@
-import { ACTION_TIMER_BASE_MS, BOARD_SPACES, TIMER_PRESETS } from '../data/boardData.js?v=5';
+import { ACTION_TIMER_BASE_MS, BOARD_SPACES, TIMER_PRESETS } from '../data/boardData.js?v=7';
 
 /**
  * Authoritative Action Timer & AFK controller.
@@ -12,6 +12,8 @@ export class TurnTimerController {
     this.displayInterval = null;
     this.lastTimerSeq = -1;
     this.localDeadlineMs = 0;
+    this.lastSyncedKey = null;
+    this.lastTickedSecond = null;
   }
 
   destroy() {
@@ -19,6 +21,8 @@ export class TurnTimerController {
     this.stopDisplayInterval();
     this.lastTimerSeq = -1;
     this.localDeadlineMs = 0;
+    this.lastSyncedKey = null;
+    this.lastTickedSecond = null;
   }
 
   clearTimeoutHandle() {
@@ -153,6 +157,8 @@ export class TurnTimerController {
     if (!state || state.phase === 'GAME_OVER') {
       if (isHost && state && state.timer) state.timer = null;
       this.stopDisplayInterval();
+      this.lastSyncedKey = null;
+      this.lastTickedSecond = null;
       this.callbacks.onTickDisplay?.(null);
       return;
     }
@@ -186,7 +192,10 @@ export class TurnTimerController {
         }
         if (state.timer?.active && !state.timer.paused) {
           const seq = state.timer.timerSeq;
-          const waitMs = Math.max(50, state.timer.remainingMs);
+          const seqChanged = seq !== this.lastTimerSeq || this.lastSyncedKey !== state.timer.key;
+          const waitMs = seqChanged
+            ? Math.max(50, state.timer.remainingMs)
+            : Math.max(50, this.localDeadlineMs - Date.now());
           this.timeoutHandle = setTimeout(() => this.executeTimeout(seq), waitMs);
         }
       }
@@ -200,10 +209,11 @@ export class TurnTimerController {
       return;
     }
 
-    if (t.timerSeq !== this.lastTimerSeq || t.paused) {
+    if (t.timerSeq !== this.lastTimerSeq || t.paused || this.lastSyncedKey !== t.key) {
       this.lastTimerSeq = t.timerSeq;
       this.localDeadlineMs = Date.now() + Math.max(0, t.remainingMs || 0);
     }
+    this.lastSyncedKey = t.key;
 
     this.emitDisplay(state);
     if (!t.paused) {
@@ -246,7 +256,18 @@ export class TurnTimerController {
       this.callbacks.onTickDisplay?.(null);
       return;
     }
-    this.callbacks.onTickDisplay?.(this.buildDisplayInfo(state.timer));
+    const info = this.buildDisplayInfo(state.timer);
+    this.callbacks.onTickDisplay?.(info);
+    if (info && !info.paused) {
+      const secs = Math.max(0, Math.ceil(info.remainingMs / 1000));
+      if (secs > 0 && secs <= 5) {
+        const tickKey = `${state.timer.timerSeq}:${secs}`;
+        if (this.lastTickedSecond !== tickKey) {
+          this.lastTickedSecond = tickKey;
+          this.callbacks.onCountdownSecond?.(secs, info);
+        }
+      }
+    }
   }
 
   markPlayerTimedOut(playerId) {
@@ -255,7 +276,7 @@ export class TurnTimerController {
     p.consecutiveTimeouts = (p.consecutiveTimeouts || 0) + 1;
     if (p.consecutiveTimeouts >= 2 && !p.isAfk) {
       p.isAfk = true;
-      this.engine.addLog(p.id, `💤 ${p.name} marked AFK after 2 timeouts (3s auto-play until back).`);
+      this.engine.addLog(p.id, `${p.name} marked AFK after 2 timeouts (3s auto-play until back).`);
     }
   }
 
@@ -263,7 +284,10 @@ export class TurnTimerController {
     this.timeoutHandle = null;
     const state = this.engine.state;
     if (!state || state.phase === 'GAME_OVER') return;
-    if (this.callbacks.isAnimating?.()) return;
+    if (this.callbacks.isAnimating?.()) {
+      this.timeoutHandle = setTimeout(() => this.executeTimeout(expectedSeq), 300);
+      return;
+    }
     const t = state.timer;
     if (!t || !t.active || t.paused || t.timerSeq !== expectedSeq) return;
 
@@ -272,7 +296,7 @@ export class TurnTimerController {
       const target = this.engine.getPlayer(state.pendingTrade.toId);
       if (target && !target.isBot) {
         this.markPlayerTimedOut(target.id);
-        this.engine.addLog(target.id, `⏱️ ${target.name} timed out — trade declined.`);
+        this.engine.addLog(target.id, `${target.name} timed out — trade declined.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'TRADE_RESPOND', accept: false }, target.id);
       }
       return;
@@ -288,7 +312,7 @@ export class TurnTimerController {
         if (toPass.length > 0) {
           for (const p of toPass) {
             this.markPlayerTimedOut(p.id);
-            this.engine.addLog(p.id, `⏱️ ${p.name} timed out — passed on auction.`);
+            this.engine.addLog(p.id, `${p.name} timed out — passed on auction.`);
             this.engine.dispatch({ type: 'AUCTION_PASS' }, p.id, { fromTimeout: true });
             if (this.engine.state.pendingAction?.type !== 'AUCTION') break;
           }
@@ -299,7 +323,7 @@ export class TurnTimerController {
 
       // 3. Casino Side-Bet Window (does NOT count as AFK)
       if (pending.minigame === 'CASINO' && pending.sideBetWindowOpen) {
-        this.engine.addLog(null, `⏱️ Casino side-bet window closed.`);
+        this.engine.addLog(null, `Casino side-bet window closed.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'CASINO_SIDE_BET_LOCK' }, pending.playerId);
         return;
       }
@@ -309,12 +333,12 @@ export class TurnTimerController {
       this.markPlayerTimedOut(actor.id);
 
       if (pending.type === 'BUY_OR_PASS') {
-        this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — passed on property.`);
+        this.engine.addLog(actor.id, `${actor.name} timed out — passed on property.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'DECLINE_PROPERTY' }, actor.id);
         return;
       }
       if (pending.type === 'PAY_RENT') {
-        this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — auto-paying rent.`);
+        this.engine.addLog(actor.id, `${actor.name} timed out — auto-paying rent.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'PAY_RENT' }, actor.id);
         return;
       }
@@ -323,7 +347,7 @@ export class TurnTimerController {
         return;
       }
       if (pending.type === 'NEWS_CARD') {
-        this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — resolved Breaking News.`);
+        this.engine.addLog(actor.id, `${actor.name} timed out — resolved Breaking News.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'ACK_NEWS' }, actor.id);
         return;
       }
@@ -343,10 +367,10 @@ export class TurnTimerController {
     this.markPlayerTimedOut(curr.id);
 
     if (state.phase === 'PRE_ROLL') {
-      this.engine.addLog(curr.id, `⏱️ ${curr.name} timed out — auto-rolled!`);
+      this.engine.addLog(curr.id, `${curr.name} timed out — auto-rolled!`);
       this.callbacks.onTimeoutDispatch?.({ type: 'ROLL_DICE' }, curr.id);
     } else if (state.phase === 'POST_ROLL') {
-      this.engine.addLog(curr.id, `⏱️ ${curr.name} timed out — auto-ended turn.`);
+      this.engine.addLog(curr.id, `${curr.name} timed out — auto-ended turn.`);
       this.callbacks.onTimeoutDispatch?.({ type: 'END_TURN' }, curr.id);
     }
   }
@@ -380,7 +404,7 @@ export class TurnTimerController {
       }
       break;
     }
-    this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — auto-resolved debt.`);
+    this.engine.addLog(actor.id, `${actor.name} timed out — auto-resolved debt.`);
     this.callbacks.onTimeoutDispatch?.({ type: 'RESOLVE_DEBT' }, actor.id);
   }
 
@@ -389,7 +413,7 @@ export class TurnTimerController {
       if (pending.result) {
         this.callbacks.onTimeoutDispatch?.({ type: 'CASINO_FINISH', walkedAway: false }, actor.id);
       } else if (pending.blackjack && !pending.blackjack.done) {
-        this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — auto-stood in Blackjack.`);
+        this.engine.addLog(actor.id, `${actor.name} timed out — auto-stood in Blackjack.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'CASINO_BJ_STAND' }, actor.id);
       } else {
         this.callbacks.onTimeoutDispatch?.({ type: 'CASINO_FINISH', walkedAway: true }, actor.id);
@@ -404,11 +428,11 @@ export class TurnTimerController {
 
     switch (pending.minigame) {
       case 'TAX':
-        this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — paid honest tax.`);
+        this.engine.addLog(actor.id, `${actor.name} timed out — paid honest tax.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'TAX_HONEST' }, actor.id);
         break;
       case 'BRIEFCASE':
-        this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — opened Silver Briefcase.`);
+        this.engine.addLog(actor.id, `${actor.name} timed out — opened Silver Briefcase.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'BRIEFCASE_PICK', caseType: 'SILVER' }, actor.id);
         break;
       case 'MEMECOIN':
@@ -420,7 +444,7 @@ export class TurnTimerController {
         }
         break;
       case 'HACKER':
-        this.engine.addLog(actor.id, `⏱️ ${actor.name} timed out — stayed clean.`);
+        this.engine.addLog(actor.id, `${actor.name} timed out — stayed clean.`);
         this.callbacks.onTimeoutDispatch?.({ type: 'HACKER_DECLINE' }, actor.id);
         break;
       default:

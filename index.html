@@ -4,30 +4,58 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.5, viewport-fit=cover">
   <title>MegaCorp Monopoly — Stocks, Brands &amp; Chaos</title>
-  <link rel="stylesheet" href="styles/main.css?v=5">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800;900&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles/main.css?v=7">
 </head>
-<body data-theme="light">
+<body data-theme="classic">
 
-  <!-- LOBBY SCREEN -->
+  <!-- LOBBY SCREEN (CLASSIC BOARD GAME BOX ON GREEN FELT) -->
   <section id="lobbyScreen" class="lobby-screen">
     <div class="lobby-card">
       <header class="lobby-header">
-        <div class="brand-badge">🏢 MEGACORP MONOPOLY</div>
+        <div class="brand-badge">
+          <span class="brand-banner-ink">MEGACORP</span>
+          <span class="brand-sub-ink">CORPORATE PROPERTY TRADING GAME</span>
+        </div>
         <div class="header-tools">
-          <button type="button" class="btn btn-ghost btn-sm" id="lobbyHelpBtn">❓ How to Play</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="lobbyThemeBtn">🌙 Dark Table</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="lobbyHistoryBtn">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4zm0 2H4v3a3 3 0 0 0 3 3m10-6h3v3a3 3 0 0 1-3 3m-5 4v4m-4 3h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+            <span>History</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="lobbyHelpBtn">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 1.8-2.5 2.2-2.5 4M12 17.5v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+            <span>How to Play</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="lobbyThemeBtn">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><rect x="3" y="5" width="18" height="14" fill="#173020" stroke="currentColor" stroke-width="2"/><path d="M15 8a4 4 0 1 0 2 7 3 3 0 0 1-2-7z" fill="#cde6d0"/></svg>
+            <span>Deep Felt</span>
+          </button>
         </div>
       </header>
-      <p class="lobby-tagline">48 spaces · 34 iconic brands · Live Sector Stock Exchange · 6 chaotic minigames · PC &amp; iPad ready</p>
+      <p class="lobby-tagline">48 SPACES &bull; 34 GLOBAL BRANDS &bull; LIVE SECTOR STOCK EXCHANGE &bull; 6 TABLETOP MINIGAMES &bull; PC &amp; IPAD READY</p>
 
       <div class="mode-tabs" id="lobbyModeTabs">
-        <button type="button" class="mode-tab active" data-mode="LOCAL">🎮 Local Pass &amp; Play</button>
-        <button type="button" class="mode-tab" data-mode="CREATE_ONLINE">🌐 Create Online Room</button>
-        <button type="button" class="mode-tab" data-mode="JOIN_ONLINE">🔗 Join Online Room</button>
+        <button type="button" class="mode-tab active" data-mode="LOCAL">
+          <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M5 9h14l2 8-4 2-3-3h-4l-3 3-4-2 2-8zm3 3v3m-1.5-1.5h3M15.5 12h.5m2 2h.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+          <span>Local Pass &amp; Play</span>
+        </button>
+        <button type="button" class="mode-tab" data-mode="CREATE_ONLINE">
+          <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          <span>Create Online Room</span>
+        </button>
+        <button type="button" class="mode-tab" data-mode="JOIN_ONLINE">
+          <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M10 14l4-4M8.5 15.5a3.5 3.5 0 0 1 0-5l2-2a3.5 3.5 0 0 1 5 5l-1 1M15.5 8.5a3.5 3.5 0 0 1 0 5l-2 2a3.5 3.5 0 0 1-5-5l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+          <span>Join Online Room</span>
+        </button>
       </div>
 
       <div id="resumeBanner" class="resume-banner hidden">
-        <span id="resumeSummary">💾 You have a saved local match in progress!</span>
+        <span id="resumeSummary" class="resume-summary-txt">
+          <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M4 4h13l3 3v13H4V4zm3 0v5h9V4m-8 10h8v6H8v-6z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span>Saved local match in progress</span>
+        </span>
         <div class="btn-row">
           <button type="button" class="btn btn-primary btn-sm" id="resumeGameBtn">Resume</button>
           <button type="button" class="btn btn-ghost btn-xs" id="discardSaveBtn">Discard</button>
@@ -39,15 +67,18 @@
         <div id="onlineHostBox" class="online-box hidden">
           <div class="online-info">
             <div class="room-code-row">
-              <span>Room Code:</span>
+              <span>ROOM CODE:</span>
               <strong id="hostRoomCode" class="room-code">------</strong>
-              <button type="button" class="btn btn-primary btn-xs" id="copyInviteBtn">📋 Copy Invite URL</button>
+              <button type="button" class="btn btn-primary btn-xs" id="copyInviteBtn">
+                <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><rect x="6" y="5" width="12" height="16" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 5V3h6v2M9 11h6M9 15h6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span>Copy Invite URL</span>
+              </button>
             </div>
             <p id="hostNetStatus" class="net-status">Ready to create room...</p>
             <div class="invite-url-wrap">
               <input type="text" id="inviteUrlInput" readonly aria-label="Invite URL">
             </div>
-            <p class="net-tip">Share the link or scan the QR code on iPad/PC. Works directly on GitHub Pages!</p>
+            <p class="net-tip">Share the link or scan the QR code on iPad/PC. Works directly on GitHub Pages.</p>
           </div>
           <div class="qr-box">
             <canvas id="hostQrCanvas" width="180" height="180"></canvas>
@@ -72,7 +103,10 @@
                 <span><b>Global Market Events &amp; Milestones</b> (2-round events every 3 rounds + first-to-claim bounties)</span>
               </label>
               <label class="toggle-row timer-preset-row">
-                <span><b>⏱️ Action Timer:</b></span>
+                <span class="lbl-inline">
+                  <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 13V9m0 4l3 2M9 3h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+                  <b>Action Timer:</b>
+                </span>
                 <select id="timerPresetSelect" class="select-sm">
                   <option value="off">Off</option>
                   <option value="fast">Fast (10–20s)</option>
@@ -93,7 +127,10 @@
         </div>
 
         <div class="lobby-start-row">
-          <button type="button" class="btn btn-success btn-lg" id="startGameBtn">🚀 Start Match</button>
+          <button type="button" class="btn btn-success btn-lg" id="startGameBtn">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><rect x="3" y="3" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="16" cy="8" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="8" cy="16" r="1.4" fill="currentColor"/><circle cx="16" cy="16" r="1.4" fill="currentColor"/></svg>
+            <span>Start Match</span>
+          </button>
         </div>
       </div>
 
@@ -107,7 +144,10 @@
             <input type="text" id="joinNameInput" maxlength="16" value="Player" placeholder="Your name">
           </label>
           <div class="join-actions">
-            <button type="button" class="btn btn-primary btn-lg" id="joinRoomBtn">🔗 Join Room</button>
+            <button type="button" class="btn btn-primary btn-lg" id="joinRoomBtn">
+              <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M10 14l4-4M8.5 15.5a3.5 3.5 0 0 1 0-5l2-2a3.5 3.5 0 0 1 5 5l-1 1M15.5 8.5a3.5 3.5 0 0 1 0 5l-2 2a3.5 3.5 0 0 1-5-5l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+              <span>Join Room</span>
+            </button>
           </div>
           <p id="joinNetStatus" class="net-status">Enter the 6-character room code or open an invite link.</p>
         </div>
@@ -120,43 +160,112 @@
     </div>
   </section>
 
-  <!-- GAME SCREEN -->
+  <!-- GAME SCREEN (PHYSICAL GREEN FELT TABLETOP) -->
   <main id="gameScreen" class="game-screen hidden">
     <header class="topbar">
       <div class="tb-left">
-        <strong class="tb-title">🏢 MEGACORP</strong>
+        <strong class="tb-title">
+          <span class="tb-title-badge">MEGACORP</span>
+        </strong>
         <span id="roundPill" class="tb-pill">Round 1</span>
         <span id="eventPill" class="tb-pill event-pill hidden"></span>
         <span id="roomPill" class="tb-pill hidden"></span>
       </div>
       <div class="tb-right">
-        <button type="button" class="btn btn-ghost btn-xs" id="zoomBoardBtn" title="Toggle Board Zoom (iPad)">🔍 1×</button>
-        <button type="button" class="btn btn-ghost btn-xs" id="soundToggleBtn" title="Toggle Sound">🔊</button>
-        <button type="button" class="btn btn-ghost btn-xs" id="gameThemeBtn" title="Toggle Table Theme">🌙</button>
-        <button type="button" class="btn btn-ghost btn-xs" id="gameHelpBtn">❓</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="zoomBoardBtn" title="Cycle Board Zoom (1× / 1.4× / 1.75×)">
+          <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"/></svg>
+          <span>1×</span>
+        </button>
+        <div class="audio-control" id="audioControl">
+          <button type="button" class="btn btn-ghost btn-xs" id="soundToggleBtn" title="Toggle Sound / Volume">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4V9zm12-2a7 7 0 0 1 0 10m3-13a11 11 0 0 1 0 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+          </button>
+          <div class="volume-popover" id="volumePopover">
+            <input type="range" id="volumeSlider" min="0" max="100" value="75" aria-label="Sound Volume">
+            <span id="volumePctLabel">75%</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-xs" id="gameThemeBtn" title="Toggle Felt Shading">
+          <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><rect x="3" y="5" width="18" height="14" fill="#173020" stroke="currentColor" stroke-width="2"/><path d="M15 8a4 4 0 1 0 2 7 3 3 0 0 1-2-7z" fill="#cde6d0"/></svg>
+        </button>
+        <button type="button" class="btn btn-ghost btn-xs" id="gameHelpBtn" title="How to Play">
+          <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 1.8-2.5 2.2-2.5 4M12 17.5v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+        </button>
         <button type="button" class="btn btn-ghost btn-xs" id="menuBackBtn">Lobby</button>
       </div>
     </header>
 
     <div id="afkBanner" class="afk-banner hidden">
-      <span>💤 You are in AFK Fast-Forward mode (3s auto-play timer).</span>
-      <button type="button" class="btn btn-primary btn-xs" id="afkReturnBtn">👋 I'm Back!</button>
+      <span class="lbl-inline">
+        <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M5 7h6l-6 6h6m3-9h5l-5 5h5m-3 5h4l-4 4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+        <span>AFK Fast-Forward mode active (3s auto-play timer).</span>
+      </span>
+      <button type="button" class="btn btn-primary btn-xs" id="afkReturnBtn">
+        <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M7 13V6h2v5m0-7h2v7m0-6h2v6m0-4h2v7l2-2 2 1-3 7a5 5 0 0 1-5 3h-2a5 5 0 0 1-5-5v-4h3" fill="none" stroke="currentColor" stroke-width="1.9"/></svg>
+        <span>I'm Back</span>
+      </button>
     </div>
 
     <div class="game-layout">
+      <!-- LEFT TABLETOP WING: RECTANGULAR PLAYER MATS -->
+      <aside class="table-mats-wing" id="playerMatsWing" aria-label="Player Mats"></aside>
+
+      <!-- CENTER: CLASSIC SAGE-GREEN MONOPOLY BOARD -->
       <div class="board-viewport" id="boardViewport">
         <div class="board-wrapper" id="boardWrapper">
           <div id="gameBoard" class="game-board"></div>
         </div>
       </div>
 
-      <aside class="hud-panel">
-        <div class="hud-tabs">
-          <button type="button" class="hud-tab active" data-hud-tab="PLAYERS">👥 Players</button>
-          <button type="button" class="hud-tab" data-hud-tab="STOCKS">📈 Stocks</button>
-          <button type="button" class="hud-tab" data-hud-tab="PORTFOLIO">💼 Portfolio</button>
-        </div>
-        <div id="hudBody" class="hud-body"></div>
+      <!-- RIGHT TABLETOP WING: DICE TRAY, STOCK TICKER, EVENT PLACARD & LEDGER -->
+      <aside class="table-control-wing" id="tableControlWing">
+        <div class="table-panel controls-panel" id="centerControls"></div>
+        <div class="table-panel ticker-panel" id="centerTicker"></div>
+        <div class="table-panel event-panel hidden" id="centerEventBanner"></div>
+
+        <section class="table-panel ledger-panel">
+          <div class="hud-tabs">
+            <button type="button" class="hud-tab active" data-hud-tab="LOG">
+              <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"/></svg>
+              <span>Log</span>
+            </button>
+            <button type="button" class="hud-tab" data-hud-tab="STOCKS">
+              <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8m-5 0h5v5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"/></svg>
+              <span>Stocks</span>
+            </button>
+            <button type="button" class="hud-tab" data-hud-tab="PORTFOLIO">
+              <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><rect x="3" y="7" width="18" height="13" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 7V4h8v3M3 12h18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              <span>Deeds</span>
+            </button>
+            <button type="button" class="hud-tab" data-hud-tab="MILESTONES">
+              <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4zm0 2H4v3a3 3 0 0 0 3 3m10-6h3v3a3 3 0 0 1-3 3m-5 4v4m-4 3h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
+              <span>Bounties</span>
+            </button>
+          </div>
+
+          <div id="hudDebtMount"></div>
+
+          <div id="ledgerLogPane" class="ledger-log-pane">
+            <div class="center-log-head" id="centerLogFilters">
+              <button type="button" class="log-filter-btn active" data-logfilter="ALL">All</button>
+              <button type="button" class="log-filter-btn" data-logfilter="CASH">
+                <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><rect x="2" y="6" width="20" height="12" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span>Cash</span>
+              </button>
+              <button type="button" class="log-filter-btn" data-logfilter="MARKET">
+                <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8m-5 0h5v5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"/></svg>
+                <span>Market</span>
+              </button>
+              <button type="button" class="log-filter-btn" data-logfilter="EVENTS">
+                <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><rect x="3" y="3" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="16" cy="16" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>
+                <span>Events</span>
+              </button>
+            </div>
+            <div class="center-log-box" id="centerLogBox"></div>
+          </div>
+
+          <div id="hudBody" class="hud-body hidden"></div>
+        </section>
       </aside>
     </div>
   </main>
@@ -167,6 +276,6 @@
   <div id="toastStack" class="toast-stack"></div>
   <canvas id="confettiCanvas" class="confetti-canvas hidden"></canvas>
 
-  <script type="module" src="js/main.js?v=5"></script>
+  <script type="module" src="js/main.js?v=7"></script>
 </body>
 </html>

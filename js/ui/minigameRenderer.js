@@ -1,8 +1,9 @@
-import { BOARD_SPACES, LOAN_INCREMENT, MAX_LOAN_DEBT, SECTORS } from '../data/boardData.js?v=5';
-import { getSpaceSvg } from '../data/brandLogos.js?v=5';
-import { MEMECOIN_SLICES, PLINKO_BUCKETS, ROULETTE_REDS, scoreBlackjackHand } from '../engine/minigames.js?v=5';
-import { soundFX } from '../utils/audio.js?v=5';
-import { escapeHtml } from './boardRenderer.js?v=5';
+import { BOARD_SPACES, LOAN_INCREMENT, MAX_LOAN_DEBT, SECTORS } from '../data/boardData.js?v=7';
+import { getSpaceSvg } from '../data/brandLogos.js?v=7';
+import { iconSvg, renderSlotSymbolSvg, renderSuitSvg, renderTokenSvg } from '../data/icons.js?v=7';
+import { MEMECOIN_SLICES, PLINKO_BUCKETS, ROULETTE_REDS, scoreBlackjackHand } from '../engine/minigames.js?v=7';
+import { soundFX } from '../utils/audio.js?v=7';
+import { escapeHtml } from './boardRenderer.js?v=7';
 
 export class MinigameRenderer {
   constructor(overlayEl, engine, dispatchAction, isHostFn = () => true) {
@@ -17,6 +18,8 @@ export class MinigameRenderer {
     this.hackerTargetId = null;
     this.hackerSector = 'TECH';
     this.rafId = null;
+    this._intervals = new Set();
+    this._timeouts = new Set();
     this.donutOpen = false;
     this.raiseCashOpenForSpace = null;
     this.raiseCashOpenFlag = false;
@@ -28,17 +31,36 @@ export class MinigameRenderer {
     this.lastLocalId = null;
   }
 
+  addInterval(fn, ms) {
+    const id = setInterval(fn, ms);
+    this._intervals.add(id);
+    return id;
+  }
+
+  addTimeout(fn, ms) {
+    const id = setTimeout(() => {
+      this._timeouts.delete(id);
+      fn();
+    }, ms);
+    this._timeouts.add(id);
+    return id;
+  }
+
   stopAnimations() {
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    for (const id of this._intervals) clearInterval(id);
+    this._intervals.clear();
+    for (const id of this._timeouts) clearTimeout(id);
+    this._timeouts.clear();
   }
 
   openDonutModal() {
     this.donutOpen = true;
     this.activeKey = null;
-    this.render(this.engine.state, null);
+    this.render(this.engine.state, this.lastLocalId);
   }
 
   closeDonutModal() {
@@ -97,7 +119,7 @@ export class MinigameRenderer {
       return;
     }
 
-    // Debt resolution uses HUD + center controls so player can sell stocks / mortgage!
+    // Debt resolution uses HUD + center controls so player can sell stocks / mortgage
     if (pending.type === 'DEBT_RESOLUTION') {
       this.closeAll();
       return;
@@ -243,12 +265,12 @@ export class MinigameRenderer {
       <div class="modal-timer-bar ${stateCls}" id="modalTimerWrap">
         <div class="timer-top-row">
           <span class="timer-lbl">
-            ${t.paused ? `⏸ Paused by ${escapeHtml(t.pausedByName || 'Player')}` : t.isAfkFast ? `💤 AFK Auto (${escapeHtml(t.label)})` : `⏱️ ${escapeHtml(t.label)}`}
+            ${t.paused ? `${iconSvg('pause', 'inline-svg')} Paused by ${escapeHtml(t.pausedByName || 'Player')}` : t.isAfkFast ? `${iconSvg('sleep', 'inline-svg')} AFK Auto (${escapeHtml(t.label)})` : `${iconSvg('timer', 'inline-svg')} ${escapeHtml(t.label)}`}
           </span>
           <div class="timer-right">
             <span class="timer-secs" id="modalTimerSecs">${secs}s</span>
-            ${canToggle ? `<button type="button" class="btn btn-ghost btn-2xs" id="modalPauseTimerBtn">${t.paused ? '▶ Resume' : '⏸ Pause Timer'}</button>` : ''}
-            ${canForce ? `<button type="button" class="btn btn-amber btn-2xs" id="modalForceResumeBtn">⚡ Force Resume</button>` : ''}
+            ${canToggle ? `<button type="button" class="btn btn-ghost btn-2xs" id="modalPauseTimerBtn">${t.paused ? `${iconSvg('play', 'inline-svg')} Resume` : `${iconSvg('pause', 'inline-svg')} Pause Timer`}</button>` : ''}
+            ${canForce ? `<button type="button" class="btn btn-amber btn-2xs" id="modalForceResumeBtn">${iconSvg('bolt', 'inline-svg')} Force Resume</button>` : ''}
           </div>
         </div>
         <div class="timer-track"><div class="timer-fill" id="modalTimerFill" style="width:${pct}%"></div></div>
@@ -311,12 +333,14 @@ export class MinigameRenderer {
       ? stockEntries
           .map(([sec, cnt]) => {
             const price = state.stocks[sec]?.price || 0;
+            const sell1 = this.engine.getStockSellProceeds(sec, 1);
+            const sellAll = this.engine.getStockSellProceeds(sec, cnt);
             return `
               <div class="rc-row">
                 <span><b>${sec}</b> (${cnt} sh @ $${price})</span>
                 <div class="rc-btns">
-                  <button type="button" class="btn-xs btn-sell" data-rc-ssell="${sec}" data-shares="1" data-rc-actor="${player.id}">-1 (+$${price})</button>
-                  ${cnt > 1 ? `<button type="button" class="btn-xs btn-sell" data-rc-ssell="${sec}" data-shares="${cnt}" data-rc-actor="${player.id}">All (+$${(cnt * price).toLocaleString()})</button>` : ''}
+                  <button type="button" class="btn-xs btn-sell" data-rc-ssell="${sec}" data-shares="1" data-rc-actor="${player.id}">-1 (+$${sell1.toLocaleString()})</button>
+                  ${cnt > 1 ? `<button type="button" class="btn-xs btn-sell" data-rc-ssell="${sec}" data-shares="${cnt}" data-rc-actor="${player.id}">All (+$${sellAll.toLocaleString()})</button>` : ''}
                 </div>
               </div>
             `;
@@ -332,9 +356,9 @@ export class MinigameRenderer {
             const mortVal = this.engine.getMortgageValue(s);
             return `
               <div class="rc-row">
-                <span><i class="rc-dot" style="background:${s.color}"></i><b>${escapeHtml(s.name)}</b> ${pr.level > 0 ? `(${pr.level}★)` : ''}</span>
+                <span><i class="rc-dot" style="background:${s.color}"></i><b>${escapeHtml(s.name)}</b> ${pr.level > 0 ? `(Lvl ${pr.level})` : ''}</span>
                 <div class="rc-btns">
-                  ${pr.level > 0 ? `<button type="button" class="btn-xs btn-amber" data-rc-dng="${s.id}" data-rc-actor="${player.id}">▼ Sell Upg (+$${refund.toLocaleString()})</button>` : `<button type="button" class="btn-xs btn-ghost" data-rc-mort="${s.id}" data-rc-actor="${player.id}">🏦 Mortgage (+$${mortVal.toLocaleString()})</button>`}
+                  ${pr.level > 0 ? `<button type="button" class="btn-xs btn-amber" data-rc-dng="${s.id}" data-rc-actor="${player.id}">▼ Sell Upg (+$${refund.toLocaleString()})</button>` : `<button type="button" class="btn-xs btn-ghost" data-rc-mort="${s.id}" data-rc-actor="${player.id}">${iconSvg('bank', 'inline-svg')} Mortgage (+$${mortVal.toLocaleString()})</button>`}
                 </div>
               </div>
             `;
@@ -345,13 +369,13 @@ export class MinigameRenderer {
     return `
       <div class="raise-cash-drawer">
         <div class="rc-head">
-          <span>💰 Raise Cash (${escapeHtml(player.name)})</span>
+          <span>${iconSvg('cash', 'inline-svg')} Raise Cash (${escapeHtml(player.name)})</span>
           <span class="${shortfall > 0 ? 'text-danger' : 'text-success'}">
-            ${shortfall > 0 ? `Need $${shortfall.toLocaleString()} more` : '✅ Enough cash!'}
+            ${shortfall > 0 ? `Need $${shortfall.toLocaleString()} more` : `${iconSvg('check', 'inline-svg')} Enough cash`}
           </span>
         </div>
         <div class="rc-loan-row">
-          <span>🏦 Credit Line ($${(player.loanDebt || 0).toLocaleString()}/$${MAX_LOAN_DEBT.toLocaleString()} · 10% GO int.)</span>
+          <span>${iconSvg('bank', 'inline-svg')} Credit Line ($${(player.loanDebt || 0).toLocaleString()}/$${MAX_LOAN_DEBT.toLocaleString()} · 10% GO int.)</span>
           <button type="button" class="btn btn-primary btn-xs" data-rc-loan="${player.id}" ${canLoan ? '' : 'disabled'}>Borrow +$${LOAN_INCREMENT.toLocaleString()}</button>
         </div>
         ${stocksHtml || propsHtml ? `<div class="rc-scroll">${stocksHtml}${propsHtml}</div>` : '<p class="rc-empty">No stocks or unmortgaged companies left.</p>'}
@@ -398,7 +422,7 @@ export class MinigameRenderer {
       <p class="modal-sub">Base Rent: <b>$${space.type === 'LOGISTICS' ? '60× Dice' : (space.rents[0] || 0).toLocaleString()}</b> · Your Cash: <b>$${player.cash.toLocaleString()}</b></p>
       <div class="modal-actions wrap">
         <button class="btn btn-primary" id="mgBuyBtn" ${canAfford ? '' : 'disabled'}>Buy for $${space.price.toLocaleString()}</button>
-        ${hasLiquidity ? `<button type="button" class="btn btn-amber" id="mgToggleRaiseBtn">${this.raiseCashOpenFlag ? 'Hide Raise Cash' : '💰 Raise Cash'}</button>` : ''}
+        ${hasLiquidity ? `<button type="button" class="btn btn-amber" id="mgToggleRaiseBtn">${this.raiseCashOpenFlag ? 'Hide Raise Cash' : `${iconSvg('cash', 'inline-svg')} Raise Cash`}</button>` : ''}
         <button class="btn btn-ghost" id="mgPassBtn">${auctionsEnabled ? 'Send to Auction' : 'Pass'}</button>
       </div>
       ${drawerHtml}
@@ -435,10 +459,10 @@ export class MinigameRenderer {
         rows.push(`<div class="rb-row boost"><span>Sector Monopoly</span><b>2× Base Rent</b></div>`);
       }
       if (bd.surgeActive) {
-        rows.push(`<div class="rb-row boost"><span>⚡ Surge Pricing Card</span><b>2× Rent</b></div>`);
+        rows.push(`<div class="rb-row boost"><span>${iconSvg('bolt', 'inline-svg')} Surge Pricing Card</span><b>2× Rent</b></div>`);
       }
       if (bd.eventRentMod) {
-        rows.push(`<div class="rb-row ${bd.eventRentMod.startsWith('+') ? 'boost' : 'discount'}"><span>🌍 Global Event</span><b>${bd.eventRentMod} Rent</b></div>`);
+        rows.push(`<div class="rb-row ${bd.eventRentMod.startsWith('+') ? 'boost' : 'discount'}"><span>${iconSvg('globe', 'inline-svg')} Global Event</span><b>${bd.eventRentMod} Rent</b></div>`);
       }
       if (bd.scandalHalved) {
         rows.push(`<div class="rb-row discount"><span>PR Scandal Active</span><b>-50% Rent</b></div>`);
@@ -457,14 +481,14 @@ export class MinigameRenderer {
 
     this.showModal(`
       <div class="deed-banner" style="background:${space.color};color:${space.textColor}">
-        <span>💸 RENT DUE · ${escapeHtml(secName)}</span>
+        <span>${iconSvg('cash', 'inline-svg')} RENT DUE · ${escapeHtml(secName)}</span>
         <b>$${pending.rent.toLocaleString()}</b>
       </div>
       <div class="offer-logo">${getSpaceSvg(space)}</div>
       <h2 class="modal-title">${escapeHtml(space.name)}</h2>
       <div class="rent-owner-line">
         <span>Owned by</span>
-        <span class="rent-owner-chip" style="background:${owner?.color || '#64748b'}">${owner?.avatar || '🏢'} ${escapeHtml(owner?.name || 'Rival')}</span>
+        <span class="rent-owner-chip" style="background:${owner?.color || '#64748b'}">${owner ? renderTokenSvg(owner.avatar, 'mini-token-svg') : iconSvg('building', 'inline-svg')} ${escapeHtml(owner?.name || 'Rival')}</span>
       </div>
       <div class="rent-amount-hero ${canPay ? '' : 'shortfall'}">-$${pending.rent.toLocaleString()}</div>
       <div class="rent-breakdown-card">${rows.join('')}</div>
@@ -476,9 +500,9 @@ export class MinigameRenderer {
       </p>
       <div class="modal-actions wrap">
         <button class="btn ${canPay ? 'btn-danger' : 'btn-amber'} btn-lg" id="mgPayRentBtn">
-          ${canPay ? `💸 Pay $${pending.rent.toLocaleString()} Rent` : `⚠️ Raise Cash ($${(pending.rent - player.cash).toLocaleString()} short)`}
+          ${canPay ? `${iconSvg('cash', 'inline-svg')} Pay $${pending.rent.toLocaleString()} Rent` : `${iconSvg('warning', 'inline-svg')} Raise Cash ($${(pending.rent - player.cash).toLocaleString()} short)`}
         </button>
-        ${pending.canUseShield ? `<button class="btn btn-teal btn-lg" id="mgRentShieldBtn">🛡️ Use Rent Shield ($0)</button>` : ''}
+        ${pending.canUseShield ? `<button class="btn btn-teal btn-lg" id="mgRentShieldBtn">${iconSvg('shield', 'inline-svg')} Use Rent Shield ($0)</button>` : ''}
       </div>
     `);
 
@@ -499,16 +523,17 @@ export class MinigameRenderer {
   renderOwnUpgradePrompt(state, player, pending) {
     const space = BOARD_SPACES[pending.spaceId];
     const prop = state.properties[pending.spaceId];
-    const levelNames = ['Base', '1 Branch ★', '2 Branches ★★', '3 Branches ★★★', '4 Branches ★★★★', 'Mega-HQ 🏢'];
+    const levelNames = ['Base', '1 Branch', '2 Branches', '3 Branches', '4 Branches', 'Mega-HQ'];
     const curLvl = prop?.level || 0;
     const nextLvl = Math.min(5, curLvl + 1);
     const curRent = this.engine.calculateRent(space.id);
     const nextRent = space.rents[nextLvl] || curRent;
+    const upgCost = this.engine.getUpgradeCost(space);
 
     this.showModal(`
       <div class="deed-banner" style="background:${space.color};color:${space.textColor}">
-        <span>🏗️ YOUR COMPANY · QUICK UPGRADE</span>
-        <b>$${space.upgradeCost.toLocaleString()}</b>
+        <span>${iconSvg('crane', 'inline-svg')} YOUR COMPANY · QUICK UPGRADE</span>
+        <b>$${upgCost.toLocaleString()}</b>
       </div>
       <div class="offer-logo">${getSpaceSvg(space)}</div>
       <h2 class="modal-title">${escapeHtml(space.name)}</h2>
@@ -526,10 +551,10 @@ export class MinigameRenderer {
         </div>
       </div>
       <p class="modal-sub">
-        Your Cash: <b>$${player.cash.toLocaleString()}</b>${space.sector ? ` · Boosts <b>${space.sector}</b> stock +6%` : ''}
+        Your Cash: <b>$${player.cash.toLocaleString()}</b>${upgCost < space.upgradeCost ? ' · <span class="text-success">Subsidy -30%</span>' : ''}${space.sector ? ` · Boosts <b>${space.sector}</b> stock +6%` : ''}
       </p>
       <div class="modal-actions">
-        <button class="btn btn-success" id="mgOwnUpgYes">🏗️ Upgrade ($${space.upgradeCost.toLocaleString()})</button>
+        <button class="btn btn-success" id="mgOwnUpgYes">${iconSvg('crane', 'inline-svg')} Upgrade ($${upgCost.toLocaleString()})</button>
         <button class="btn btn-ghost" id="mgOwnUpgNo">Skip</button>
       </div>
     `);
@@ -546,20 +571,23 @@ export class MinigameRenderer {
     const biddersHtml = state.players
       .filter((p) => !p.bankrupt && !p.isBot && !auc.passedIds.includes(p.id) && (!localPlayerId || p.id === localPlayerId))
       .map((p) => {
-        const canMin = p.cash >= nextBid && auc.highestBidderId !== p.id;
-        const canBig = p.cash >= nextBid + 150 && auc.highestBidderId !== p.id;
+        const isLeading = auc.highestBidderId === p.id;
+        const canMin = p.cash >= nextBid && !isLeading;
+        const canBig = p.cash >= nextBid + 150 && !isLeading;
         const hasLiq = this.hasRaisableLiquidity(state, p);
         const drawerOpen = this.auctionRaiseCashBidderId === p.id;
-        const shortForMin = p.cash < nextBid && auc.highestBidderId !== p.id;
+        const shortForMin = p.cash < nextBid && !isLeading;
         return `
           <div class="auction-bidder-wrap">
             <div class="auction-bidder-row">
-              <span><b style="color:${p.color}">${p.avatar} ${escapeHtml(p.name)}</b> ($${p.cash.toLocaleString()})</span>
+              <span><b style="color:${p.color}">${renderTokenSvg(p.avatar, 'mini-token-svg')} ${escapeHtml(p.name)}</b> ($${p.cash.toLocaleString()})</span>
               <div class="btn-row">
-                <button class="btn btn-primary btn-sm" data-bid="${p.id}" data-amt="${nextBid}" ${canMin ? '' : 'disabled'}>Bid $${nextBid}</button>
-                <button class="btn btn-amber btn-sm" data-bid="${p.id}" data-amt="${nextBid + 150}" ${canBig ? '' : 'disabled'}>+$200</button>
-                ${hasLiq ? `<button type="button" class="btn ${shortForMin ? 'btn-amber' : 'btn-ghost'} btn-sm" data-auc-raise="${p.id}">${drawerOpen ? 'Hide' : '💰 Raise'}</button>` : ''}
-                <button class="btn btn-ghost btn-sm" data-pass="${p.id}">Pass</button>
+                ${isLeading ? `<span class="leading-pill">${iconSvg('crown', 'inline-svg')} Leading</span>` : `
+                  <button class="btn btn-primary btn-sm" data-bid="${p.id}" data-amt="${nextBid}" ${canMin ? '' : 'disabled'}>Bid $${nextBid}</button>
+                  <button class="btn btn-amber btn-sm" data-bid="${p.id}" data-amt="${nextBid + 150}" ${canBig ? '' : 'disabled'}>Bid $${nextBid + 150}</button>
+                `}
+                ${hasLiq ? `<button type="button" class="btn ${shortForMin ? 'btn-amber' : 'btn-ghost'} btn-sm" data-auc-raise="${p.id}">${drawerOpen ? 'Hide' : `${iconSvg('cash', 'inline-svg')} Raise`}</button>` : ''}
+                <button class="btn btn-ghost btn-sm" data-pass="${p.id}" ${isLeading ? 'disabled title="Highest bidder cannot pass"' : ''}>Pass</button>
               </div>
             </div>
             ${drawerOpen ? this.buildRaiseCashDrawerHtml(state, p, nextBid) : ''}
@@ -570,7 +598,7 @@ export class MinigameRenderer {
 
     this.showModal(`
       <div class="deed-banner" style="background:${space.color};color:${space.textColor}">
-        <span>🔨 LIVE AUCTION</span>
+        <span>${iconSvg('gavel', 'inline-svg')} LIVE AUCTION</span>
         <b>List: $${space.price.toLocaleString()}</b>
       </div>
       <div class="offer-logo">${getSpaceSvg(space)}</div>
@@ -600,7 +628,7 @@ export class MinigameRenderer {
 
   renderNewsCard(card) {
     this.showModal(`
-      <div class="news-header">📰 BREAKING NEWS</div>
+      <div class="news-header">${iconSvg('news', 'inline-svg')} BREAKING NEWS</div>
       <h2 class="modal-title">${escapeHtml(card.title)}</h2>
       <p class="news-body">${escapeHtml(card.text)}</p>
       <div class="modal-actions">
@@ -628,13 +656,13 @@ export class MinigameRenderer {
     const otherBetsHtml = Object.entries(pending.sideBets || {})
       .map(([pid, b]) => {
         const sp = state.players.find((p) => p.id === pid);
-        return `<span class="sb-chip" style="border-color:${sp?.color || '#64748b'}">${sp?.avatar || '🎲'} ${escapeHtml(sp?.name || '')}: $${b.amount} on ${b.pick === 'WIN' ? 'Player' : 'House'}</span>`;
+        return `<span class="sb-chip" style="border-color:${sp?.color || '#64748b'}">${sp ? renderTokenSvg(sp.avatar, 'mini-token-svg') : iconSvg('dice', 'inline-svg')} ${escapeHtml(sp?.name || '')}: $${b.amount} on ${b.pick === 'WIN' ? 'Player' : 'House'}</span>`;
       })
       .join('');
 
     let controlsHtml = '';
     if (myBet) {
-      controlsHtml = `<div class="payout-pill">✅ Locked: $${myBet.amount} on ${myBet.pick === 'WIN' ? '🏆 Player Wins' : '🏦 House Wins'} (2×)</div>`;
+      controlsHtml = `<div class="payout-pill">${iconSvg('check', 'inline-svg')} Locked: $${myBet.amount} on ${myBet.pick === 'WIN' ? 'Player Wins' : 'House Wins'} (2×)</div>`;
     } else if (skipped) {
       controlsHtml = `<p class="modal-sub">You skipped this side-bet. Waiting for ${escapeHtml(actor.name)} to play...</p>`;
     } else {
@@ -644,16 +672,16 @@ export class MinigameRenderer {
       controlsHtml = `
         <div class="bet-bar"><span>Your Wager:</span>${amtBtns}</div>
         <div class="modal-actions wrap">
-          <button type="button" class="btn btn-success" id="sbWinBtn" ${me.cash < this.localSideBetAmount ? 'disabled' : ''}>🏆 ${escapeHtml(actor.name)} Wins (2×)</button>
-          <button type="button" class="btn btn-danger" id="sbLoseBtn" ${me.cash < this.localSideBetAmount ? 'disabled' : ''}>🏦 House Wins (2×)</button>
+          <button type="button" class="btn btn-success" id="sbWinBtn" ${me.cash < this.localSideBetAmount ? 'disabled' : ''}>${iconSvg('trophy', 'inline-svg')} ${escapeHtml(actor.name)} Wins (2×)</button>
+          <button type="button" class="btn btn-danger" id="sbLoseBtn" ${me.cash < this.localSideBetAmount ? 'disabled' : ''}>${iconSvg('bank', 'inline-svg')} House Wins (2×)</button>
           <button type="button" class="btn btn-ghost" id="sbSkipBtn">Skip</button>
         </div>
       `;
     }
 
     this.showModal(`
-      <div class="casino-header">🎲 CASINO SPECTATOR SIDE-BETS</div>
-      <h2 class="modal-title">${actor.avatar} ${escapeHtml(actor.name)} Entered the Casino!</h2>
+      <div class="casino-header">${iconSvg('dice', 'inline-svg')} CASINO SPECTATOR SIDE-BETS</div>
+      <h2 class="modal-title">${renderTokenSvg(actor.avatar, 'mini-token-svg')} ${escapeHtml(actor.name)} Entered the Casino</h2>
       <p class="news-body">Predict whether ${escapeHtml(actor.name)} beats the house (2× payout; refunded on push or walk away). Your Cash: <b>$${me.cash.toLocaleString()}</b></p>
       ${otherBetsHtml ? `<div class="sb-feed">${otherBetsHtml}</div>` : ''}
       ${controlsHtml}
@@ -695,14 +723,14 @@ export class MinigameRenderer {
 
       const sideSummaryHtml = pending.sideBetSummary?.length
         ? `<div class="sb-summary">
-            <b>🎲 Spectator Side-Bets:</b>
+            <b>${iconSvg('dice', 'inline-svg')} Spectator Side-Bets:</b>
             ${pending.sideBetSummary.map((s) => `<span class="sb-chip ${s.outcome.toLowerCase()}">${escapeHtml(s.name)}: ${s.outcome === 'WIN' ? `+$${s.payout}` : s.outcome === 'REFUND' ? `Refund $${s.payout}` : `-$${s.amount}`}</span>`).join('')}
           </div>`
         : '';
 
       let extraVisual = '';
       if (r.reels) {
-        extraVisual = `<div class="slot-reels done"><span>${r.reels[0]}</span><span>${r.reels[1]}</span><span>${r.reels[2]}</span></div>`;
+        extraVisual = `<div class="slot-reels done"><span>${renderSlotSymbolSvg(r.reels[0])}</span><span>${renderSlotSymbolSvg(r.reels[1])}</span><span>${renderSlotSymbolSvg(r.reels[2])}</span></div>`;
       } else if (r.game === 'BLACKJACK') {
         extraVisual = `
           <div class="bj-table done">
@@ -713,14 +741,14 @@ export class MinigameRenderer {
       }
 
       this.showModal(`
-        <div class="casino-header">🎰 MEGACORP CASINO${state.activeEvent?.id === 'HIGH_ROLLER' ? ' · ✨ +25% HIGH-ROLLER' : ''}</div>
-        <h2 class="modal-title">${r.win ? '🎉 WINNER!' : r.push ? '🤝 PUSH' : '💸 HOUSE WINS'}</h2>
+        <div class="casino-header">${iconSvg('slotMachine', 'inline-svg')} MEGACORP CASINO${state.activeEvent?.id === 'HIGH_ROLLER' ? ' · +25% HIGH-ROLLER' : ''}</div>
+        <h2 class="modal-title">${r.win ? `${iconSvg('party', 'inline-svg')} WINNER!` : r.push ? `${iconSvg('handshake', 'inline-svg')} PUSH` : `${iconSvg('bank', 'inline-svg')} HOUSE WINS`}</h2>
         ${extraVisual}
         <p class="news-body">${escapeHtml(r.label)}</p>
         ${r.payout > 0 ? `<div class="payout-pill">+$${r.payout.toLocaleString()}</div>` : ''}
         ${sideSummaryHtml}
         <div class="modal-actions">
-          <button class="btn btn-primary" id="casDone">Collect & Continue</button>
+          <button class="btn btn-primary" id="casDone">Collect &amp; Continue</button>
         </div>
       `);
       this.overlayEl.querySelector('#casDone').onclick = () => this.dispatchAction({ type: 'CASINO_FINISH', walkedAway: false });
@@ -739,16 +767,16 @@ export class MinigameRenderer {
       const sbList = Object.entries(pending.sideBets || {})
         .map(([pid, b]) => {
           const sp = state.players.find((p) => p.id === pid);
-          return `<span class="sb-chip" style="border-color:${sp?.color || '#64748b'}">${sp?.avatar || '🎲'} ${escapeHtml(sp?.name || '')}: $${b.amount} on ${b.pick === 'WIN' ? 'You' : 'House'}</span>`;
+          return `<span class="sb-chip" style="border-color:${sp?.color || '#64748b'}">${sp ? renderTokenSvg(sp.avatar, 'mini-token-svg') : iconSvg('dice', 'inline-svg')} ${escapeHtml(sp?.name || '')}: $${b.amount} on ${b.pick === 'WIN' ? 'You' : 'House'}</span>`;
         })
         .join('');
       this.showModal(`
-        <div class="casino-header">🎰 MEGACORP CASINO · Cash: $${player.cash.toLocaleString()}</div>
-        <h2 class="modal-title">🎲 Spectators Placing Side-Bets...</h2>
-        <p class="news-body">Other players have a few seconds to bet on whether you beat the house!</p>
+        <div class="casino-header">${iconSvg('slotMachine', 'inline-svg')} MEGACORP CASINO · Cash: $${player.cash.toLocaleString()}</div>
+        <h2 class="modal-title">${iconSvg('dice', 'inline-svg')} Spectators Placing Side-Bets...</h2>
+        <p class="news-body">Other players have a few seconds to bet on whether you beat the house.</p>
         <div class="sb-feed">${sbList || '<span class="modal-sub">Waiting for side-bets...</span>'}</div>
         <div class="modal-actions">
-          <button type="button" class="btn btn-primary btn-lg" id="lockSideBetsBtn">🎰 Start Playing Now</button>
+          <button type="button" class="btn btn-primary btn-lg" id="lockSideBetsBtn">${iconSvg('slotMachine', 'inline-svg')} Start Playing Now</button>
         </div>
       `);
       this.overlayEl.querySelector('#lockSideBetsBtn').onclick = () =>
@@ -766,14 +794,14 @@ export class MinigameRenderer {
             const b = pending.sideBets?.[op.id];
             const sk = pending.sideBetSkippedIds?.includes(op.id);
             if (b) {
-              return `<div class="sb-local-row"><span><b>${op.avatar} ${escapeHtml(op.name)}</b></span><span class="sb-chip">$${b.amount} on ${b.pick === 'WIN' ? 'Player' : 'House'}</span></div>`;
+              return `<div class="sb-local-row"><span><b>${renderTokenSvg(op.avatar, 'mini-token-svg')} ${escapeHtml(op.name)}</b></span><span class="sb-chip">$${b.amount} on ${b.pick === 'WIN' ? 'Player' : 'House'}</span></div>`;
             }
             if (sk) {
-              return `<div class="sb-local-row"><span>${op.avatar} ${escapeHtml(op.name)}</span><small>Skipped</small></div>`;
+              return `<div class="sb-local-row"><span>${renderTokenSvg(op.avatar, 'mini-token-svg')} ${escapeHtml(op.name)}</span><small>Skipped</small></div>`;
             }
             return `
               <div class="sb-local-row">
-                <span><b style="color:${op.color}">${op.avatar} ${escapeHtml(op.name)}</b> ($${op.cash.toLocaleString()})</span>
+                <span><b style="color:${op.color}">${renderTokenSvg(op.avatar, 'mini-token-svg')} ${escapeHtml(op.name)}</b> ($${op.cash.toLocaleString()})</span>
                 <div class="rc-btns">
                   <button type="button" class="btn-xs btn-buy" data-lsb="${op.id}" data-pick="WIN" ${op.cash >= 200 ? '' : 'disabled'}>Player $200</button>
                   <button type="button" class="btn-xs btn-sell" data-lsb="${op.id}" data-pick="LOSE" ${op.cash >= 200 ? '' : 'disabled'}>House $200</button>
@@ -783,7 +811,7 @@ export class MinigameRenderer {
             `;
           })
           .join('');
-        localSideBetsHtml = `<div class="sb-local-box"><div class="sb-local-head"><b>🎲 Friends Side-Bets (2×)</b><button type="button" class="btn-xs btn-ghost" id="lockSideBetsBtn">Close</button></div>${rows}</div>`;
+        localSideBetsHtml = `<div class="sb-local-box"><div class="sb-local-head"><b>${iconSvg('dice', 'inline-svg')} Friends Side-Bets (2×)</b><button type="button" class="btn-xs btn-ghost" id="lockSideBetsBtn">Close</button></div>${rows}</div>`;
       }
     }
 
@@ -797,53 +825,53 @@ export class MinigameRenderer {
     let bodyHtml = '';
     if (this.casinoTab === 'SLOTS') {
       bodyHtml = `
-        <div class="slot-reels" id="slotReels"><span>7️⃣</span><span>💎</span><span>🚀</span></div>
-        <p class="modal-sub">3× 7️⃣ = <b>10× + Power-Up</b> · 3× 🚀 = <b>7×</b> · 3× 💎 = <b>5×</b> · Pair = <b>1.3×–2×</b></p>
-        <button class="btn btn-primary btn-lg" id="spinSlotsBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>🎰 SPIN FOR $${this.casinoBet}</button>
+        <div class="slot-reels" id="slotReels"><span>${renderSlotSymbolSvg('SEVEN')}</span><span>${renderSlotSymbolSvg('DIAMOND')}</span><span>${renderSlotSymbolSvg('ROCKET')}</span></div>
+        <p class="modal-sub">3× <b>7</b> = <b>12× + Power-Up</b> · 3× Rocket = <b>8×</b> · 3× Diamond = <b>6×</b> · Pair = <b>1.5×–2.4×</b></p>
+        <button class="btn btn-primary btn-lg" id="spinSlotsBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>${iconSvg('slotMachine', 'inline-svg')} SPIN FOR $${this.casinoBet}</button>
       `;
     } else if (this.casinoTab === 'ROCKET') {
       bodyHtml = `
-        <div class="rocket-preview">🚀 <span>1.00× → ???</span></div>
-        <p class="modal-sub">Launch the rocket and hit <b>CASH OUT</b> before it explodes!</p>
-        <button class="btn btn-danger btn-lg" id="launchRocketBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>🚀 LAUNCH FOR $${this.casinoBet}</button>
+        <div class="rocket-preview">${iconSvg('rocket', 'inline-svg-lg')} <span>1.00× → ???</span></div>
+        <p class="modal-sub">Launch the rocket and hit <b>CASH OUT</b> before it explodes.</p>
+        <button class="btn btn-danger btn-lg" id="launchRocketBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>${iconSvg('rocket', 'inline-svg')} LAUNCH FOR $${this.casinoBet}</button>
       `;
     } else if (this.casinoTab === 'ROULETTE') {
       const picks = ['RED', 'BLACK', 'EVEN', 'ODD', 'ZERO']
-        .map((pk) => `<button class="chip-btn ${pk.toLowerCase()} ${this.roulettePick === pk ? 'active' : ''}" data-pick="${pk}">${pk === 'ZERO' ? '0 (12×)' : `${pk} (2×)`}</button>`)
+        .map((pk) => `<button class="chip-btn ${pk.toLowerCase()} ${this.roulettePick === pk ? 'active' : ''}" data-pick="${pk}">${pk === 'ZERO' ? '0 (35×)' : `${pk} (2×)`}</button>`)
         .join('');
       bodyHtml = `
-        <div class="roulette-preview">🎡 Pick Your Bet</div>
+        <div class="roulette-preview">${iconSvg('roulette', 'inline-svg-lg')} Pick Your Bet</div>
         <div class="chip-row">${picks}</div>
-        <button class="btn btn-primary btn-lg" id="spinRouletteBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>🎡 SPIN WHEEL ($${this.casinoBet})</button>
+        <button class="btn btn-primary btn-lg" id="spinRouletteBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>${iconSvg('roulette', 'inline-svg')} SPIN WHEEL ($${this.casinoBet})</button>
       `;
     } else if (this.casinoTab === 'BLACKJACK') {
       bodyHtml = `
-        <div class="bj-preview">🃏 Beat the Dealer to 21</div>
+        <div class="bj-preview">${iconSvg('cards', 'inline-svg-lg')} Beat the Dealer to 21</div>
         <p class="modal-sub">Win = <b>2×</b> · Natural Blackjack = <b>2.5×</b> · Dealer stands on 17.</p>
-        <button class="btn btn-primary btn-lg" id="dealBjBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>🃏 DEAL HAND ($${this.casinoBet})</button>
+        <button class="btn btn-primary btn-lg" id="dealBjBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>${iconSvg('cards', 'inline-svg')} DEAL HAND ($${this.casinoBet})</button>
       `;
     } else {
       bodyHtml = `
         ${this.buildPlinkoBoardHtml()}
-        <p class="modal-sub">Drop the chip down the pegs! Outer buckets pay up to <b>5×</b>!</p>
-        <button class="btn btn-primary btn-lg" id="dropPlinkoBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>🎯 DROP CHIP ($${this.casinoBet})</button>
+        <p class="modal-sub">Drop the chip down the pegs. Outer buckets pay up to <b>6×</b>.</p>
+        <button class="btn btn-primary btn-lg" id="dropPlinkoBtn" ${player.cash < this.casinoBet ? 'disabled' : ''}>${iconSvg('target', 'inline-svg')} DROP CHIP ($${this.casinoBet})</button>
       `;
     }
 
     this.showModal(`
-      <div class="casino-header">🎰 MEGACORP CASINO · Cash: $${player.cash.toLocaleString()}${state.activeEvent?.id === 'HIGH_ROLLER' ? ' · ✨ +25%' : ''}</div>
+      <div class="casino-header">${iconSvg('slotMachine', 'inline-svg')} MEGACORP CASINO · Cash: $${player.cash.toLocaleString()}${state.activeEvent?.id === 'HIGH_ROLLER' ? ' · +25%' : ''}</div>
       <div class="tab-bar">
-        <button class="tab-btn ${this.casinoTab === 'SLOTS' ? 'active' : ''}" data-ctab="SLOTS">🎰 Slots</button>
-        <button class="tab-btn ${this.casinoTab === 'ROCKET' ? 'active' : ''}" data-ctab="ROCKET">🚀 Rocket</button>
-        <button class="tab-btn ${this.casinoTab === 'ROULETTE' ? 'active' : ''}" data-ctab="ROULETTE">🎡 Roulette</button>
-        <button class="tab-btn ${this.casinoTab === 'BLACKJACK' ? 'active' : ''}" data-ctab="BLACKJACK">🃏 Blackjack</button>
-        <button class="tab-btn ${this.casinoTab === 'PLINKO' ? 'active' : ''}" data-ctab="PLINKO">🎯 Plinko</button>
+        <button class="tab-btn ${this.casinoTab === 'SLOTS' ? 'active' : ''}" data-ctab="SLOTS">${iconSvg('slotMachine', 'inline-svg')} Slots</button>
+        <button class="tab-btn ${this.casinoTab === 'ROCKET' ? 'active' : ''}" data-ctab="ROCKET">${iconSvg('rocket', 'inline-svg')} Rocket</button>
+        <button class="tab-btn ${this.casinoTab === 'ROULETTE' ? 'active' : ''}" data-ctab="ROULETTE">${iconSvg('roulette', 'inline-svg')} Roulette</button>
+        <button class="tab-btn ${this.casinoTab === 'BLACKJACK' ? 'active' : ''}" data-ctab="BLACKJACK">${iconSvg('cards', 'inline-svg')} Blackjack</button>
+        <button class="tab-btn ${this.casinoTab === 'PLINKO' ? 'active' : ''}" data-ctab="PLINKO">${iconSvg('target', 'inline-svg')} Plinko</button>
       </div>
       ${localSideBetsHtml}
       <div class="bet-bar"><span>Wager:</span>${betPills}</div>
       <div class="casino-stage">${bodyHtml}</div>
       <div class="modal-actions">
-        <button class="btn btn-ghost" id="walkAwayBtn">🚶 Walk Away</button>
+        <button class="btn btn-ghost" id="walkAwayBtn">${iconSvg('walk', 'inline-svg')} Walk Away</button>
       </div>
     `);
 
@@ -882,14 +910,17 @@ export class MinigameRenderer {
       spinBtn.onclick = () => {
         spinBtn.disabled = true;
         const reelsEl = this.overlayEl.querySelector('#slotReels');
-        const syms = ['🍒', '🍋', '🔔', '💎', '🚀', '7️⃣'];
+        const syms = ['CHERRY', 'LEMON', 'BELL', 'DIAMOND', 'ROCKET', 'SEVEN'];
         let ticks = 0;
-        const timer = setInterval(() => {
+        const timer = this.addInterval(() => {
           soundFX.slotTick();
-          reelsEl.innerHTML = `<span>${syms[ticks % 6]}</span><span>${syms[(ticks + 2) % 6]}</span><span>${syms[(ticks + 4) % 6]}</span>`;
+          if (reelsEl) {
+            reelsEl.innerHTML = `<span>${renderSlotSymbolSvg(syms[ticks % 6])}</span><span>${renderSlotSymbolSvg(syms[(ticks + 2) % 6])}</span><span>${renderSlotSymbolSvg(syms[(ticks + 4) % 6])}</span>`;
+          }
           ticks++;
           if (ticks > 9) {
             clearInterval(timer);
+            this._intervals.delete(timer);
             this.dispatchAction({ type: 'CASINO_SLOTS', bet: this.casinoBet });
           }
         }, 70);
@@ -906,13 +937,16 @@ export class MinigameRenderer {
       roulBtn.onclick = () => {
         roulBtn.disabled = true;
         soundFX.slotTick();
-        setTimeout(() => this.dispatchAction({ type: 'CASINO_ROULETTE', bet: this.casinoBet, pick: this.roulettePick }), 350);
+        this.addTimeout(() => this.dispatchAction({ type: 'CASINO_ROULETTE', bet: this.casinoBet, pick: this.roulettePick }), 350);
       };
     }
 
     const dealBjBtn = this.overlayEl.querySelector('#dealBjBtn');
     if (dealBjBtn) {
-      dealBjBtn.onclick = () => this.dispatchAction({ type: 'CASINO_BJ_START', bet: this.casinoBet });
+      dealBjBtn.onclick = () => {
+        soundFX.cardFlip();
+        this.dispatchAction({ type: 'CASINO_BJ_START', bet: this.casinoBet });
+      };
     }
 
     const dropPlinkoBtn = this.overlayEl.querySelector('#dropPlinkoBtn');
@@ -929,9 +963,9 @@ export class MinigameRenderer {
     return (cards || [])
       .map((c, idx) => {
         if (hideSecond && idx === 1) {
-          return `<span class="bj-card back">🂠</span>`;
+          return `<span class="bj-card back"><span class="bj-back-inner"></span></span>`;
         }
-        return `<span class="bj-card ${c.color}">${escapeHtml(c.rank)}${c.suit}</span>`;
+        return `<span class="bj-card ${c.color}"><span>${escapeHtml(c.rank)}</span>${renderSuitSvg(c.suit)}</span>`;
       })
       .join('');
   }
@@ -942,7 +976,7 @@ export class MinigameRenderer {
     const canDouble = bj.playerCards.length === 2 && player.cash >= bj.bet;
 
     this.showModal(`
-      <div class="casino-header">🃏 BLACKJACK · Bet: $${bj.bet.toLocaleString()}</div>
+      <div class="casino-header">${iconSvg('cards', 'inline-svg')} BLACKJACK · Bet: $${bj.bet.toLocaleString()}</div>
       <div class="bj-table">
         <div class="bj-hand">
           <span>Dealer (${dVisible.total} + ?)</span>
@@ -954,14 +988,20 @@ export class MinigameRenderer {
         </div>
       </div>
       <div class="modal-actions wrap">
-        <button type="button" class="btn btn-primary" id="bjHitBtn">🃏 Hit</button>
-        <button type="button" class="btn btn-success" id="bjStandBtn">✋ Stand</button>
+        <button type="button" class="btn btn-primary" id="bjHitBtn">${iconSvg('cards', 'inline-svg')} Hit</button>
+        <button type="button" class="btn btn-success" id="bjStandBtn">${iconSvg('hand', 'inline-svg')} Stand</button>
         <button type="button" class="btn btn-amber" id="bjDoubleBtn" ${canDouble ? '' : 'disabled'}>2× Double</button>
       </div>
     `);
-    this.overlayEl.querySelector('#bjHitBtn').onclick = () => this.dispatchAction({ type: 'CASINO_BJ_HIT' });
+    this.overlayEl.querySelector('#bjHitBtn').onclick = () => {
+      soundFX.cardFlip();
+      this.dispatchAction({ type: 'CASINO_BJ_HIT' });
+    };
     this.overlayEl.querySelector('#bjStandBtn').onclick = () => this.dispatchAction({ type: 'CASINO_BJ_STAND' });
-    this.overlayEl.querySelector('#bjDoubleBtn').onclick = () => this.dispatchAction({ type: 'CASINO_BJ_DOUBLE' });
+    this.overlayEl.querySelector('#bjDoubleBtn').onclick = () => {
+      soundFX.cardFlip();
+      this.dispatchAction({ type: 'CASINO_BJ_DOUBLE' });
+    };
   }
 
   buildPlinkoBoardHtml() {
@@ -995,7 +1035,7 @@ export class MinigameRenderer {
     this.plinkoAnimating = true;
     const res = pending.result;
     this.showModal(`
-      <div class="casino-header">🎯 PLINKO · Bet: $${res.bet.toLocaleString()}</div>
+      <div class="casino-header">${iconSvg('target', 'inline-svg')} PLINKO · Bet: $${res.bet.toLocaleString()}</div>
       <h2 class="modal-title">Dropping Chip...</h2>
       <div class="casino-stage">${this.buildPlinkoBoardHtml()}</div>
     `);
@@ -1009,7 +1049,7 @@ export class MinigameRenderer {
     chip.classList.remove('hidden');
 
     let step = 0;
-    let colPos = 0; // offset in half-steps from center
+    let colPos = 0;
     const waypoints = [{ x: 140, y: 10 }];
     for (let r = 0; r < res.path.length; r++) {
       colPos += res.path[r] === 1 ? 0.5 : -0.5;
@@ -1017,19 +1057,20 @@ export class MinigameRenderer {
     }
     const finalBucketEl = this.overlayEl.querySelector(`[data-pbucket="${res.bucketIndex}"]`);
 
-    const timer = setInterval(() => {
+    const timer = this.addInterval(() => {
       step += 1;
       if (step < waypoints.length) {
         const pt = waypoints[step];
         chip.setAttribute('cx', pt.x.toFixed(1));
         chip.setAttribute('cy', pt.y.toFixed(1));
-        soundFX.slotTick();
+        soundFX.plinkoPeg(step - 1);
       } else {
         clearInterval(timer);
+        this._intervals.delete(timer);
         if (finalBucketEl) finalBucketEl.classList.add('hit');
         if (res.win) soundFX.jackpot();
         else soundFX.rent();
-        setTimeout(() => {
+        this.addTimeout(() => {
           this.plinkoAnimating = false;
           this.activeKey = null;
           if (this.engine.state?.pendingAction?.result?.game === 'PLINKO') {
@@ -1043,13 +1084,13 @@ export class MinigameRenderer {
   renderRocketFlight(player, rocket) {
     this.stopAnimations();
     this.showModal(`
-      <div class="casino-header">🚀 ROCKET CRASH · Bet: $${rocket.bet}</div>
+      <div class="casino-header">${iconSvg('rocket', 'inline-svg')} ROCKET CRASH · Bet: $${rocket.bet}</div>
       <div class="rocket-arena">
         <div class="rocket-mult" id="rocketMult">1.00×</div>
-        <div class="rocket-ship" id="rocketShip">🚀</div>
+        <div class="rocket-ship" id="rocketShip">${iconSvg('rocket', 'rocket-svg')}</div>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-success btn-lg" id="cashoutBtn">💰 CASH OUT NOW!</button>
+        <button class="btn btn-success btn-lg" id="cashoutBtn">${iconSvg('cash', 'inline-svg')} CASH OUT NOW</button>
       </div>
     `);
 
@@ -1074,12 +1115,12 @@ export class MinigameRenderer {
       mult = Math.pow(Math.E, elapsed * 0.34);
       if (mult >= rocket.crashPoint) {
         resolved = true;
-        multEl.textContent = `💥 ${rocket.crashPoint.toFixed(2)}×`;
+        multEl.innerHTML = `${iconSvg('boom', 'inline-svg')} ${rocket.crashPoint.toFixed(2)}×`;
         multEl.classList.add('crashed');
-        shipEl.textContent = '💥';
+        shipEl.innerHTML = iconSvg('boom', 'boom-svg');
         btn.disabled = true;
         soundFX.explosion();
-        setTimeout(() => {
+        this.addTimeout(() => {
           this.dispatchAction({ type: 'CASINO_ROCKET_RESOLVE', cashoutMult: null });
         }, 650);
         return;
@@ -1097,7 +1138,7 @@ export class MinigameRenderer {
   renderTaxAudit(state, player, pending) {
     if (pending.result) {
       this.showModal(`
-        <div class="minigame-badge tax">📋 TAX AUDIT</div>
+        <div class="minigame-badge tax">${iconSvg('clipboard', 'inline-svg')} TAX AUDIT</div>
         <h2 class="modal-title">${escapeHtml(pending.result.title)}</h2>
         <p class="news-body">${escapeHtml(pending.result.desc)}</p>
         <div class="modal-actions"><button class="btn btn-primary" id="mgDone">Continue</button></div>
@@ -1111,29 +1152,32 @@ export class MinigameRenderer {
     const hasHaven = player.cards.includes('TAX_HAVEN');
 
     this.showModal(`
-      <div class="minigame-badge tax">📋 SURPRISE TAX AUDIT</div>
-      <h2 class="modal-title">The Tax Inspector Wants a Word!</h2>
+      <div class="minigame-badge tax">${iconSvg('clipboard', 'inline-svg')} SURPRISE TAX AUDIT</div>
+      <h2 class="modal-title">The Tax Inspector Wants a Word</h2>
       <p class="news-body">Pay honestly, test your timing with a sneaky envelope bribe, or roll the Cayman Islands gamble.</p>
       <div class="timing-box">
-        <div class="timing-label">Bribe Timing Bar (Hit green zone for $300 bribe; miss = $2,200 fine!)</div>
+        <div class="timing-label">Bribe Timing Bar (Hit green zone for $300 bribe; miss = $2,200 fine)</div>
         <div class="timing-track">
           <div class="timing-sweet" style="left:38%;width:24%"></div>
           <div class="timing-cursor" id="bribeCursor"></div>
         </div>
       </div>
       <div class="modal-actions wrap">
-        <button class="btn btn-primary" id="taxBribeBtn">🤫 Slip Bribe Envelope</button>
+        <button class="btn btn-primary" id="taxBribeBtn">${iconSvg('envelope', 'inline-svg')} Slip Bribe Envelope</button>
         <button class="btn btn-ghost" id="taxHonestBtn">Pay Honest ($${honestFee})</button>
-        <button class="btn btn-amber" id="taxCaymanBtn">🌴 Cayman 50/50</button>
-        ${hasHaven ? `<button class="btn btn-teal" id="taxHavenBtn">🏝️ Use Tax Haven ($0)</button>` : ''}
+        <button class="btn btn-amber" id="taxCaymanBtn">${iconSvg('island', 'inline-svg')} Cayman 50/50</button>
+        ${hasHaven ? `<button class="btn btn-teal" id="taxHavenBtn">${iconSvg('island', 'inline-svg')} Use Tax Haven ($0)</button>` : ''}
       </div>
     `);
 
     const cursor = this.overlayEl.querySelector('#bribeCursor');
     let pos = 0;
     let dir = 1;
-    const anim = () => {
-      pos += dir * 2.1;
+    let lastNow = performance.now();
+    const anim = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+      lastNow = now;
+      pos += dir * 120 * dt;
       if (pos >= 96) { pos = 96; dir = -1; }
       if (pos <= 0) { pos = 0; dir = 1; }
       cursor.style.left = `${pos}%`;
@@ -1169,8 +1213,8 @@ export class MinigameRenderer {
     if (pending.result) {
       if (pending.result.win) soundFX.buy(); else soundFX.rent();
       this.showModal(`
-        <div class="minigame-badge case">💼 MYSTERY BRIEFCASE</div>
-        <h2 class="modal-title">${escapeHtml(pending.result.title)}</h2>
+        <div class="minigame-badge case">${iconSvg('briefcase', 'inline-svg')} MYSTERY BRIEFCASE</div>
+        <h2 class="modal-title">${pending.result.icon ? `${iconSvg(pending.result.icon, 'inline-svg')} ` : ''}${escapeHtml(pending.result.title)}</h2>
         <p class="news-body">${escapeHtml(pending.result.desc)}</p>
         <div class="modal-actions"><button class="btn btn-primary" id="mgDone">Continue</button></div>
       `);
@@ -1181,22 +1225,22 @@ export class MinigameRenderer {
     const freeGold = state.activeEvent?.id === 'HIGH_ROLLER';
 
     this.showModal(`
-      <div class="minigame-badge case">💼 MYSTERY BRIEFCASE AUCTION</div>
-      <h2 class="modal-title">Pick Your Briefcase!</h2>
+      <div class="minigame-badge case">${iconSvg('briefcase', 'inline-svg')} MYSTERY BRIEFCASE AUCTION</div>
+      <h2 class="modal-title">Pick Your Briefcase</h2>
       <p class="news-body">Three suspiciously heavy briefcases fell off an armored truck. Which one are you opening?</p>
       <div class="briefcase-grid">
         <button class="briefcase-card silver" data-case="SILVER">
-          <span class="bc-icon">💼</span>
+          <span class="bc-icon">${iconSvg('briefcase', 'bc-svg')}</span>
           <b>Silver Case</b>
-          <small>Free · Safe Tech & Stocks</small>
+          <small>Free · Safe Tech &amp; Stocks</small>
         </button>
         <button class="briefcase-card gold" data-case="GOLD" ${!freeGold && player.cash < 400 ? 'disabled' : ''}>
-          <span class="bc-icon">🧳</span>
+          <span class="bc-icon">${iconSvg('suitcase', 'bc-svg')}</span>
           <b>Gold VIP Case</b>
           <small>${freeGold ? 'FREE (High-Roller!)' : '$400'} · Huge Jackpots or Lease</small>
         </button>
         <button class="briefcase-card duct" data-case="DUCT">
-          <span class="bc-icon">📦</span>
+          <span class="bc-icon">${iconSvg('box', 'bc-svg')}</span>
           <b>Duct-Taped Case</b>
           <small>Free · Pure Chaos Inside</small>
         </button>
@@ -1214,8 +1258,8 @@ export class MinigameRenderer {
         .map((s) => `<button class="chip-btn" style="border-color:${s.color}" data-vsec="${s.code}"><b>${s.code}</b> $${s.price}</button>`)
         .join('');
       this.showModal(`
-        <div class="minigame-badge meme">🐦 VIRAL TWEET!</div>
-        <h2 class="modal-title">Pick a Sector to Pump +22%!</h2>
+        <div class="minigame-badge meme">${iconSvg('megaphone', 'inline-svg')} VIRAL TWEET</div>
+        <h2 class="modal-title">Pick a Sector to Pump +22%</h2>
         <div class="chip-row">${btns}</div>
       `);
       this.overlayEl.querySelectorAll('[data-vsec]').forEach((b) => {
@@ -1227,7 +1271,7 @@ export class MinigameRenderer {
     if (pending.result) {
       if (pending.result.win) soundFX.jackpot(); else soundFX.explosion();
       this.showModal(`
-        <div class="minigame-badge meme">🪙 MEME COIN WHEEL</div>
+        <div class="minigame-badge meme">${iconSvg('coin', 'inline-svg')} MEME COIN WHEEL</div>
         <h2 class="modal-title">${escapeHtml(pending.result.title)}</h2>
         <p class="news-body">${escapeHtml(pending.result.desc)}</p>
         <div class="modal-actions"><button class="btn btn-primary" id="mgDone">Continue</button></div>
@@ -1244,21 +1288,22 @@ export class MinigameRenderer {
       const x2 = 100 + 92 * Math.cos(a1);
       const y2 = 100 + 92 * Math.sin(a1);
       const mid = i * 45 + 22.5;
+      const lbl = sl.shortLabel || sl.label.slice(0, 6).toUpperCase();
       return `
-        <path d="M100,100 L${x1},${y1} A92,92 0 0,1 ${x2},${y2} Z" fill="${sl.color}" stroke="#ffffff" stroke-width="2"/>
-        <text x="100" y="30" text-anchor="middle" font-size="18" transform="rotate(${mid},100,100)">${sl.label.split(' ')[0]}</text>
+        <path d="M100,100 L${x1},${y1} A92,92 0 0,1 ${x2},${y2} Z" fill="${sl.color}" stroke="#111111" stroke-width="2"/>
+        <text x="100" y="34" text-anchor="middle" font-family="Oswald,sans-serif" font-size="11" font-weight="700" fill="#ffffff" transform="rotate(${mid},100,100)">${escapeHtml(lbl)}</text>
       `;
     }).join('');
 
     this.showModal(`
-      <div class="minigame-badge meme">🪙 MEME COIN RUG-PULL WHEEL</div>
+      <div class="minigame-badge meme">${iconSvg('coin', 'inline-svg')} MEME COIN RUG-PULL WHEEL</div>
       <h2 class="modal-title">Moon or Rug Pull?</h2>
       <div class="wheel-wrap">
         <div class="wheel-pointer">▼</div>
         <svg viewBox="0 0 200 200" class="meme-wheel-svg" id="memeWheelSvg">${slicesSvg}</svg>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-primary btn-lg" id="spinMemeBtn">🪙 SPIN THE WHEEL!</button>
+        <button class="btn btn-primary btn-lg" id="spinMemeBtn">${iconSvg('coin', 'inline-svg')} SPIN THE WHEEL</button>
       </div>
     `);
 
@@ -1268,7 +1313,7 @@ export class MinigameRenderer {
       soundFX.slotTick();
       const svg = this.overlayEl.querySelector('#memeWheelSvg');
       svg.style.transform = 'rotate(780deg)';
-      setTimeout(() => this.dispatchAction({ type: 'MEMECOIN_SPIN' }), 550);
+      this.addTimeout(() => this.dispatchAction({ type: 'MEMECOIN_SPIN' }), 550);
     };
   }
 
@@ -1277,7 +1322,7 @@ export class MinigameRenderer {
     if (pending.result) {
       soundFX.zap();
       this.showModal(`
-        <div class="minigame-badge hacker">&gt;_ HACKER DEN</div>
+        <div class="minigame-badge hacker">${iconSvg('terminal', 'inline-svg')} HACKER DEN</div>
         <h2 class="modal-title">${escapeHtml(pending.result.title)}</h2>
         <p class="news-body">${escapeHtml(pending.result.desc)}</p>
         <div class="modal-actions"><button class="btn btn-primary" id="mgDone">Continue</button></div>
@@ -1291,24 +1336,26 @@ export class MinigameRenderer {
       this.hackerTargetId = rivals[0]?.id || null;
     }
     const rivalBtns = rivals
-      .map((r) => `<button class="chip-btn ${this.hackerTargetId === r.id ? 'active' : ''}" data-htgt="${r.id}">${r.avatar} ${escapeHtml(r.name)}</button>`)
+      .map((r) => `<button class="chip-btn ${this.hackerTargetId === r.id ? 'active' : ''}" data-htgt="${r.id}">${renderTokenSvg(r.avatar, 'mini-token-svg')} ${escapeHtml(r.name)}</button>`)
       .join('');
     const secOptions = Object.values(SECTORS)
       .map((s) => `<option value="${s.code}" ${this.hackerSector === s.code ? 'selected' : ''}>${s.code} (${s.name})</option>`)
       .join('');
 
     const canAfford = player.cash >= 600 && rivals.length > 0;
+    const selectedRival = rivals.find((r) => r.id === this.hackerTargetId);
+    const gpsDisabled = !canAfford || !!selectedRival?.inJail;
 
     this.showModal(`
-      <div class="minigame-badge hacker">&gt;_ DARKWEB SABOTAGE DEN</div>
-      <h2 class="modal-title">Pay $600 to Prank a Rival</h2>
+      <div class="minigame-badge hacker">${iconSvg('terminal', 'inline-svg')} DARKWEB SABOTAGE DEN</div>
+      <h2 class="modal-title">Pay $600 to Sabotage a Rival</h2>
       <div class="bet-bar"><span>Target Rival:</span>${rivalBtns}</div>
       <div class="bet-bar"><span>Sector (for PR Scandal):</span><select id="hackerSecSel" class="select-sm">${secOptions}</select></div>
       <div class="hacker-grid">
-        <button class="hack-btn" data-hack="PR_SCANDAL" ${canAfford ? '' : 'disabled'}><b>📰 PR Scandal</b><small>Sector -25% & halve target's rent</small></button>
-        <button class="hack-btn" data-hack="INSIDER_HEIST" ${canAfford ? '' : 'disabled'}><b>🕵️ Insider Heist</b><small>Steal 2 shares from target</small></button>
-        <button class="hack-btn" data-hack="GPS_SPOOF" ${canAfford ? '' : 'disabled'}><b>🛰️ GPS Spoof</b><small>Swap board positions with target</small></button>
-        <button class="hack-btn" data-hack="DNS_DDOS" ${canAfford ? '' : 'disabled'}><b>⚡ DNS DDoS</b><small>Freeze rival company rent 2 turns</small></button>
+        <button class="hack-btn" data-hack="PR_SCANDAL" ${canAfford ? '' : 'disabled'}><b>${iconSvg('news', 'inline-svg')} PR Scandal</b><small>Sector -25% &amp; halve target's rent</small></button>
+        <button class="hack-btn" data-hack="INSIDER_HEIST" ${canAfford ? '' : 'disabled'}><b>${iconSvg('spy', 'inline-svg')} Insider Heist</b><small>Steal 2 shares from target</small></button>
+        <button class="hack-btn" data-hack="GPS_SPOOF" ${gpsDisabled ? 'disabled' : ''}><b>${iconSvg('satellite', 'inline-svg')} GPS Spoof</b><small>${selectedRival?.inJail ? 'Target is in Jail' : 'Swap board positions with target'}</small></button>
+        <button class="hack-btn" data-hack="DNS_DDOS" ${canAfford ? '' : 'disabled'}><b>${iconSvg('bolt', 'inline-svg')} DNS DDoS</b><small>Freeze rival company rent 2 turns</small></button>
       </div>
       <div class="modal-actions">
         <button class="btn btn-ghost" id="hackDeclineBtn">Stay Clean ($700 Firewall Fee)</button>
@@ -1341,9 +1388,9 @@ export class MinigameRenderer {
   renderDonutBribe(player) {
     this.stopAnimations();
     this.showModal(`
-      <div class="minigame-badge tax">🍩 JAILBREAK DONUT-BRIBE</div>
-      <h2 class="modal-title">Distract the Guard!</h2>
-      <p class="news-body">Hit the green zone to toss the pink frosted donut cleanly onto the guard's desk and escape Jail free! Miss = $250 donut fine.</p>
+      <div class="minigame-badge tax">${iconSvg('donut', 'inline-svg')} JAILBREAK DONUT-BRIBE</div>
+      <h2 class="modal-title">Distract the Guard</h2>
+      <p class="news-body">Hit the green zone to toss the donut cleanly onto the guard's desk and escape Jail free. Miss = $250 fine.</p>
       <div class="timing-box">
         <div class="timing-track">
           <div class="timing-sweet" style="left:40%;width:20%"></div>
@@ -1351,7 +1398,7 @@ export class MinigameRenderer {
         </div>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-pink btn-lg" id="tossDonutBtn">🍩 TOSS DONUT!</button>
+        <button class="btn btn-pink btn-lg" id="tossDonutBtn">${iconSvg('donut', 'inline-svg')} TOSS DONUT</button>
         <button class="btn btn-ghost" id="cancelDonutBtn">Cancel</button>
       </div>
     `);
@@ -1359,8 +1406,11 @@ export class MinigameRenderer {
     const cursor = this.overlayEl.querySelector('#donutCursor');
     let pos = 0;
     let dir = 1;
-    const anim = () => {
-      pos += dir * 2.4;
+    let lastNow = performance.now();
+    const anim = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+      lastNow = now;
+      pos += dir * 135 * dt;
       if (pos >= 96) { pos = 96; dir = -1; }
       if (pos <= 0) { pos = 0; dir = 1; }
       cursor.style.left = `${pos}%`;

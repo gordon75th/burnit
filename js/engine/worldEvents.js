@@ -1,41 +1,41 @@
-import { BOARD_SPACES } from '../data/boardData.js?v=5';
+import { BOARD_SPACES } from '../data/boardData.js?v=7';
 
 export const GLOBAL_EVENTS = {
   BULL_MARKET: {
     id: 'BULL_MARKET',
-    icon: '🐂',
+    icon: 'bull',
     name: 'Bull Market Boom',
-    color: '#16a34a',
+    color: '#15803d',
     shortEffect: '2× Stock Dividends & Bullish Drift',
     description: 'Stock dividends are doubled and markets trend bullish!',
   },
   STARTUP_SUBSIDY: {
     id: 'STARTUP_SUBSIDY',
-    icon: '🏗️',
+    icon: 'crane',
     name: 'Startup Subsidy',
-    color: '#2563eb',
+    color: '#1d4ed8',
     shortEffect: 'Upgrade Costs -30%',
     description: 'All Branch & Mega-HQ upgrades are 30% cheaper!',
   },
   SURGE_PRICING: {
     id: 'SURGE_PRICING',
-    icon: '⚡',
+    icon: 'bolt',
     name: 'Surge Pricing',
-    color: '#d97706',
+    color: '#ea580c',
     shortEffect: 'All Company Rents +35%',
     description: 'High demand! Every company charges +35% rent.',
   },
   GLOBAL_RECESSION: {
     id: 'GLOBAL_RECESSION',
-    icon: '📉',
+    icon: 'chartDown',
     name: 'Global Recession',
-    color: '#dc2626',
+    color: '#d92323',
     shortEffect: 'Company Rents -30%',
     description: 'Belt-tightening! All sectors dip -8% and company rents drop 30%.',
   },
   TAX_HOLIDAY: {
     id: 'TAX_HOLIDAY',
-    icon: '🏝️',
+    icon: 'island',
     name: 'Tax Holiday',
     color: '#0d9488',
     shortEffect: '$0 Honest Tax & +$1,000 GO Salary',
@@ -43,17 +43,17 @@ export const GLOBAL_EVENTS = {
   },
   LIQUIDATION_FRENZY: {
     id: 'LIQUIDATION_FRENZY',
-    icon: '🔨',
+    icon: 'gavel',
     name: 'Liquidation Frenzy',
-    color: '#9333ea',
+    color: '#7e22ce',
     shortEffect: '65% Mortgage Yield & -25% Auctions',
     description: 'Mortgaging pays 65% of price and auction starting bids are 25% cheaper!',
   },
   HIGH_ROLLER: {
     id: 'HIGH_ROLLER',
-    icon: '🎰',
+    icon: 'slotMachine',
     name: 'High-Roller Weekend',
-    color: '#db2777',
+    color: '#be185d',
     shortEffect: 'Casino Wins +25% & Free Gold Case',
     description: 'Casino winning payouts get +25% bonus and Gold VIP Briefcases are FREE!',
   },
@@ -69,42 +69,42 @@ export function pickNextGlobalEvent(lastEventId = null) {
 export const TYCOON_MILESTONES = [
   {
     id: 'FIRST_MONOPOLY',
-    icon: '🏆',
+    icon: 'trophy',
     name: 'Sector Mogul',
     reward: 1500,
     desc: 'First to own a full unmortgaged company sector',
   },
   {
     id: 'FIRST_MEGA_HQ',
-    icon: '🏢',
+    icon: 'building',
     name: 'Skyline Architect',
     reward: 2000,
     desc: 'First to build a Level 5 Mega-HQ',
   },
   {
     id: 'STOCK_WHALE',
-    icon: '🐋',
+    icon: 'whale',
     name: 'Wall St. Whale',
     reward: 1200,
     desc: 'First to hold 10+ total stock shares',
   },
   {
     id: 'DIVERSIFIED',
-    icon: '🌐',
+    icon: 'globe',
     name: 'Diversified Empire',
     reward: 1200,
     desc: 'First to own 5+ companies across 3+ sectors',
   },
   {
     id: 'FINTECH_BARON',
-    icon: '💳',
+    icon: 'card',
     name: 'Fintech Baron',
     reward: 1200,
     desc: 'First to own 2+ unmortgaged Fintech stations',
   },
   {
     id: 'CASINO_WHALE',
-    icon: '🎰',
+    icon: 'slotMachine',
     name: 'Casino High Roller',
     reward: 1000,
     desc: 'First to win $1,500+ in a single Casino game',
@@ -197,7 +197,7 @@ export function evaluateMilestones(engine, context = {}) {
         };
         state.lastMilestoneEvent = ev;
         newlyClaimed.push(ev);
-        engine.addLog(p.id, `🏆 MILESTONE! ${p.name} claimed ${m.icon} ${m.name} (+$${m.reward.toLocaleString()})!`);
+        engine.addLog(p.id, `MILESTONE! ${p.name} claimed ${m.name} (+$${m.reward.toLocaleString()})!`);
         break;
       }
     }
