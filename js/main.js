@@ -1,13 +1,13 @@
-import { BOARD_SPACES, LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js';
-import { getFallbackLogoSvg } from './data/brandLogos.js';
-import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js';
-import { AIBotController } from './engine/aiBot.js';
-import { MultiplayerManager, generateRoomCode, getClientUuid } from './net/multiplayer.js';
-import { BoardRenderer, escapeHtml } from './ui/boardRenderer.js';
-import { MinigameRenderer } from './ui/minigameRenderer.js';
-import { HudRenderer } from './ui/hudRenderer.js';
-import { soundFX } from './utils/audio.js';
-import { drawQRCode } from './utils/qrcode.js';
+import { BOARD_SPACES, LOBBY_PRESETS, PLAYER_AVATARS, PLAYER_COLORS } from './data/boardData.js?v=3';
+import { getFallbackLogoSvg } from './data/brandLogos.js?v=3';
+import { GameEngine, SAVE_STORAGE_KEY } from './engine/gameEngine.js?v=3';
+import { AIBotController } from './engine/aiBot.js?v=3';
+import { MultiplayerManager, generateRoomCode, getClientUuid } from './net/multiplayer.js?v=3';
+import { BoardRenderer, escapeHtml } from './ui/boardRenderer.js?v=3';
+import { MinigameRenderer } from './ui/minigameRenderer.js?v=3';
+import { HudRenderer } from './ui/hudRenderer.js?v=3';
+import { soundFX } from './utils/audio.js?v=3';
+import { drawQRCode } from './utils/qrcode.js?v=3';
 
 const $ = (sel) => document.querySelector(sel);
 

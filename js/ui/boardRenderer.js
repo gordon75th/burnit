@@ -1,6 +1,6 @@
-import { BOARD_SIZE, BOARD_SPACES, SECTORS, getGridPosition } from '../data/boardData.js';
-import { getSpaceSvg } from '../data/brandLogos.js';
-import { soundFX } from '../utils/audio.js';
+import { BOARD_SIZE, BOARD_SPACES, SECTORS, getGridPosition } from '../data/boardData.js?v=3';
+import { getSpaceSvg } from '../data/brandLogos.js?v=3';
+import { soundFX } from '../utils/audio.js?v=3';
 
 const PIP_LAYOUTS = {
   1: [4],

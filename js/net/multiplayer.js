@@ -1,4 +1,4 @@
-import { MqttWsClient } from './mqttClient.js';
+import { MqttWsClient } from './mqttClient.js?v=3';
 
 /**
  * Serverless GitHub Pages Multiplayer Manager

@@ -1,8 +1,8 @@
-import { BOARD_SPACES, SECTORS } from '../data/boardData.js';
-import { getSpaceSvg } from '../data/brandLogos.js';
-import { MEMECOIN_SLICES, ROULETTE_REDS } from '../engine/minigames.js';
-import { soundFX } from '../utils/audio.js';
-import { escapeHtml } from './boardRenderer.js';
+import { BOARD_SPACES, SECTORS } from '../data/boardData.js?v=3';
+import { getSpaceSvg } from '../data/brandLogos.js?v=3';
+import { MEMECOIN_SLICES, ROULETTE_REDS } from '../engine/minigames.js?v=3';
+import { soundFX } from '../utils/audio.js?v=3';
+import { escapeHtml } from './boardRenderer.js?v=3';
 
 export class MinigameRenderer {
   constructor(overlayEl, engine, dispatchAction) {

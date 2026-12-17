@@ -1,7 +1,7 @@
-import { BOARD_SPACES, POWERUP_CARDS, SECTORS } from '../data/boardData.js';
-import { getSpaceSvg } from '../data/brandLogos.js';
-import { getPlayerStockValue } from '../engine/stockMarket.js';
-import { escapeHtml } from './boardRenderer.js';
+import { BOARD_SPACES, POWERUP_CARDS, SECTORS } from '../data/boardData.js?v=3';
+import { getSpaceSvg } from '../data/brandLogos.js?v=3';
+import { getPlayerStockValue } from '../engine/stockMarket.js?v=3';
+import { escapeHtml } from './boardRenderer.js?v=3';
 
 /**
  * Renders Side/Bottom HUD (Players, Stock Exchange w/ Sparklines, Portfolio & Power-Ups),
